@@ -450,7 +450,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F4** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The reviewer gets git diff HEAD~1..HEAD, the last commit only, not the diff from the base (§2.8). With microcommits all earlier tasks go unreviewed and can still pass gate B. — done
 - **F5** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · AGENTS READY for a task (§2.15): the file is committed but the task is never ticked and aapp plan commit never run, so the plan cannot become Implemented and always fails gate A. The error of a failed commit is overwritten by gate A; agents_target_dirty is never passed; files already changed before the start do not skip the item. — done
 - **F6** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The issue flow lacks its data: the prompt has no symptom, files or notes notice; the reviewer gets no issue context; aapp issue fix <num> file is not added to the allowed commands. Gate A accepts any HEAD as the recorded commit, so a fix without a commit passes it. Findings files are never marked done or cleaned. — done
-- **F7** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Quota (§2.6) is not wired: parse_quota is never called, claude /usage is never asked, min_quota_plan and min_quota_issue have no effect, and a used-up weekly window does not end the run. — planned
+- **F7** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Quota (§2.6) is not wired: parse_quota is never called, claude /usage is never asked, min_quota_plan and min_quota_issue have no effect, and a used-up weekly window does not end the run. — done
 - **F8** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Pre-flight (§2.5): the result of lock_acquire is ignored (it returns a code, it does not die), so a second loop starts while the first holds the lock; proved with two processes. The check that both models are available is missing. — planned
 - **F9** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · Ctrl-C hangs the loop: the INT handler calls stop, which closes the handles wait is still selecting on, and wait never returns; proved with sleep 30. After a stop in a reviewer turn _run_item also gives failed, not interrupted, and saves no state. — planned
 - **F10** 2026-12-28 · Claude · `libexec/gpg-sign` · Signing with openpgp and passphrase_cmd always fails: the pipe is close-on-exec, gpg says passphrase-fd is invalid: Bad file descriptor. The child also gets /dev/null as STDIN, where git sends the data to sign. No test covers openpgp. — planned
@@ -472,7 +472,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F4: Diff reviewer against base_commit..HEAD instead of HEAD~1..HEAD
 - [x] F5: Tick AGENTS READY tasks, commit plan, pass agents_target_dirty, skip dirty .agents targets
 - [x] F6: Add issue allow prefix, base_commit check in gate A, mark findings done, clean closed files
-- [ ] F7: Wire _check_quota for min_quota_plan/issue, weekly exhaustion, and claude rate_limit_event cache
+- [x] F7: Wire _check_quota for min_quota_plan/issue, weekly exhaustion, and claude rate_limit_event cache
 - [ ] F8: Check lock_acquire return code against RETURN_OK and check model availability in preflight
 - [ ] F9: Stop without closing fds so wait() exits promptly; save state on interrupt in reviewer/request turns
 - [ ] F10: Clear FD_CLOEXEC on gpg passphrase pipe and keep STDIN intact for git commit data
