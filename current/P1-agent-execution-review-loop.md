@@ -445,7 +445,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 
 ## 🔍 7. Implementation Review
 - **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — done
-- **F2** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · check_gate_a reads the status of an amendment request; the kit calls the field state. Pending and approved requests pass gate A (§2.8). The test uses the wrong field too. — planned
+- **F2** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · check_gate_a reads the status of an amendment request; the kit calls the field state. Pending and approved requests pass gate A (§2.8). The test uses the wrong field too. — done
 - **F3** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The request turn of §2.9 is missing: validate_request_answers and REQUEST_SCHEMA are never used, nothing runs aapp amend approve or refuse, and max_request_turns is unused. A plan BLOCKED by a hotfix ends failed after a second round, not blocked. — planned
 - **F4** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The reviewer gets git diff HEAD~1..HEAD, the last commit only, not the diff from the base (§2.8). With microcommits all earlier tasks go unreviewed and can still pass gate B. — planned
 - **F5** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · AGENTS READY for a task (§2.15): the file is committed but the task is never ticked and aapp plan commit never run, so the plan cannot become Implemented and always fails gate A. The error of a failed commit is overwritten by gate A; agents_target_dirty is never passed; files already changed before the start do not skip the item. — planned
@@ -467,7 +467,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
-- [ ] F2: Check request state field (not status) in check_gate_a and t/loop.t
+- [x] F2: Check request state field (not status) in check_gate_a and t/loop.t
 - [ ] F3: Wire request turn with REQUEST_SCHEMA, approve/refuse, max_request_turns, and hotfix BLOCKED
 - [ ] F4: Diff reviewer against base_commit..HEAD instead of HEAD~1..HEAD
 - [ ] F5: Tick AGENTS READY tasks, commit plan, pass agents_target_dirty, skip dirty .agents targets
