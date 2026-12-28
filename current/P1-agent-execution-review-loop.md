@@ -453,7 +453,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F7** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Quota (§2.6) is not wired: parse_quota is never called, claude /usage is never asked, min_quota_plan and min_quota_issue have no effect, and a used-up weekly window does not end the run. — done
 - **F8** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Pre-flight (§2.5): the result of lock_acquire is ignored (it returns a code, it does not die), so a second loop starts while the first holds the lock; proved with two processes. The check that both models are available is missing. — done
 - **F9** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · Ctrl-C hangs the loop: the INT handler calls stop, which closes the handles wait is still selecting on, and wait never returns; proved with sleep 30. After a stop in a reviewer turn _run_item also gives failed, not interrupted, and saves no state. — done
-- **F10** 2026-12-28 · Claude · `libexec/gpg-sign` · Signing with openpgp and passphrase_cmd always fails: the pipe is close-on-exec, gpg says passphrase-fd is invalid: Bad file descriptor. The child also gets /dev/null as STDIN, where git sends the data to sign. No test covers openpgp. — planned
+- **F10** 2026-12-28 · Claude · `libexec/gpg-sign` · Signing with openpgp and passphrase_cmd always fails: the pipe is close-on-exec, gpg says passphrase-fd is invalid: Bad file descriptor. The child also gets /dev/null as STDIN, where git sends the data to sign. No test covers openpgp. — done
 - **F11** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Antigravity.pm` · The whole prompt is one argument (-p=<prompt>); Linux limits one argument to 128 KB, so a 200000 byte prompt ends with exit 127. A reviewer prompt holding a real diff can exceed it. — planned
 - **F12** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · start writes all of stdin before any output is read: a CLI that prints more than a pipe holds before it has read its input deadlocks the loop. Proved with 500 KB to cat. — planned
 - **F13** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · validate_verdict and validate_request_answers call decode_json, which expects bytes, on text already decoded: an answer with a character above U+00FF (a dash, an arrow) dies with Wide character and uses up a try. Use JSON::PP->new->decode, as parse_event does. — planned
@@ -475,7 +475,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F7: Wire _check_quota for min_quota_plan/issue, weekly exhaustion, and claude rate_limit_event cache
 - [x] F8: Check lock_acquire return code against RETURN_OK and check model availability in preflight
 - [x] F9: Stop without closing fds so wait() exits promptly; save state on interrupt in reviewer/request turns
-- [ ] F10: Clear FD_CLOEXEC on gpg passphrase pipe and keep STDIN intact for git commit data
+- [x] F10: Clear FD_CLOEXEC on gpg passphrase pipe and keep STDIN intact for git commit data
 - [ ] F11: Pass agy prompt on stdin via --input-format text instead of -p=<prompt> argv
 - [ ] F12: Multiplex non-blocking stdin writes with stdout/stderr reads in Runner::wait
 - [ ] F13: Use JSON::PP->new->decode in validate_verdict and validate_request_answers
