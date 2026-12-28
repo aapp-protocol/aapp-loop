@@ -444,7 +444,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * **2026-12-28:** Added `passphrase_cmd`: the signing key's passphrase comes from any command (§2.14, Question 10).
 
 ## 🔍 7. Implementation Review
-- **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — open
+- **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — planned
 - **F2** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · check_gate_a reads the status of an amendment request; the kit calls the field state. Pending and approved requests pass gate A (§2.8). The test uses the wrong field too. — open
 - **F3** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The request turn of §2.9 is missing: validate_request_answers and REQUEST_SCHEMA are never used, nothing runs aapp amend approve or refuse, and max_request_turns is unused. A plan BLOCKED by a hotfix ends failed after a second round, not blocked. — open
 - **F4** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The reviewer gets git diff HEAD~1..HEAD, the last commit only, not the diff from the base (§2.8). With microcommits all earlier tasks go unreviewed and can still pass gate B. — open
@@ -464,4 +464,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F18** 2026-12-28 · Claude · `t/loop.t` · Tasks 3.2 to 4.2 are ticked, but most of their named tests do not exist: no test runs main, _run_item or _collect_queue with a mock CLI. The suite is green while the queue, requests, lock, Ctrl-C and landing do not work. Add these tests with each fix. — open
 - **F19** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Claude.pm` · parse_result looks for five_hour and seven_day directly in rate_limit_info, with resets_at; the real claude puts them in rate_limit_info.unifiedWindows, with resetsAt. The quota of a real turn is therefore undef (checked on the output of a trial turn). The test uses an invented event; use a recorded one. — open
 - **F20** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · An uncommitted change in .agents that is not a Target File is not named in the summary (§2.15) unless the turn ends with AGENTS READY. In a trial the implementer edited CODEMAP.md outside its Target Files: it stayed uncommitted and the run said nothing. Once the start check of §2.15 exists, it would skip every later plan that lists the file. — open
+
+## 🧩 8. Review Fixes
+- [ ] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
 
