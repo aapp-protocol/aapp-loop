@@ -67,6 +67,8 @@ aapp-loop models              [ config <path> ] [ kit <path> ]
 | `lib/AAPP/Loop/Vendor/Claude.pm` | `claude` |
 | `lib/AAPP/Loop/Item.pm` | A plan or an issue: queues, start, tests, gates, findings, prompts, handoff |
 | `lib/AAPP/Loop/State.pm` | Local state, the event log, the summary table |
+| `lib/AAPP/Loop/Signing.pm` | The environment that makes git sign with the loop's key, and the test signature |
+| `libexec/gpg-no-prompt` | Runs `gpg` so that it fails instead of asking for a passphrase |
 | `templates/loop/implementer.md`, `templates/loop/reviewer.md` | The fixed part of the prompts |
 
 - The kit's verbs (`start`, `issue fix`, `review flag`, `done`, `issue close`) run as `aapp` subprocesses; a plan's state is read after each step with `aapp plan status <id> json`, so nothing stale from the loop's own process is used.
@@ -110,6 +112,10 @@ allow = prove
 [issues]
 send_notes = false
 
+[signing]
+format = ssh
+key    = <path of the loop's own key>
+
 [vendor.antigravity]
 cmd        = agy
 model_low  = <id from: aapp-loop models>
@@ -131,6 +137,7 @@ effort_high = medium
 - **`allow`** holds the commands an implementer may run, each a prefix. The key repeats, and every line counts. The project's own test command belongs here as well. Skipping all permissions is never used.
 - **Never allowed:** a line that lets an implementer run `aapp amend approve`, `refuse` or `decision` refuses the config, also a shorter prefix such as `aapp amend` or `aapp`: the kit itself does not stop an agent from approving its own request.
 - For an issue the loop adds `aapp issue fix <num> file` itself, for that issue only.
+- **`[signing]`** names the key that signs every commit of a run (§2.14). It is needed only where the repository signs its commits.
 
 ### 2.4 `aapp-loop models`
 Models change often, so the config is refreshed from what the CLIs offer.
@@ -149,6 +156,9 @@ Before any agent starts, in this order; the first failure refuses the run:
 4. The lock `loop` is taken (`AAPP::Paths::lock_acquire`): one loop for each repository.
 5. Both vendors are signed in: `agy login --status`, `claude auth status`.
 6. Both models are available, by the code of §2.4. A model that is gone refuses and names `aapp-loop models`.
+7. Where the repository signs its commits, a test signature with the loop's key works (§2.14).
+
+Nothing here or later asks a question or opens a window, so a run can be started by a timer with nobody present.
 
 With `aapp.planWorktrees = off` and landing left to a person, the start line says that the plans queue will stop after one plan.
 
@@ -164,13 +174,14 @@ With `aapp.planWorktrees = off` and landing left to a person, the start line say
   - `agy usage --json`: `gemini-*` models use the bucket `gemini-5h`, others `3p-5h` (`remaining_fraction`).
   - `claude -p "/usage"` before the first turn, then the `rate_limit_event` of each turn (`five_hour`, `utilization`).
   - No quota reported (an API key, some company accounts, an unknown bucket): said once, and the run goes on.
+- **Files in `.agents`:** a Target File there that already has uncommitted changes makes the item `skipped`, naming the file: they are someone else's work.
 - **Start:** the loop itself runs `aapp plan start <id>` or `aapp issue fix <num>`. Their refusals (a shared Target File, a pending fix, governance) make the item `skipped` with the kit's reason; no agent is started. A person who runs the loop on frozen plans and queued issues has given the go-ahead to start them.
 
 **After an item**
 - An item that fails does not stop the run (Question 3), except: with `planWorktrees` off, plans stop after one that is not archived; issues stop after one that is left open, since the kit allows one open fix.
-- **The run stops** when an account problem is met (signed out, quota used up, model refused), or when two items in a row use up their tries.
+- **The run stops** when an account problem is met (signed out, quota used up, model refused, signing fails), or when two items in a row use up their tries.
 
-**Outcomes:** `done`, `implemented` (a person runs `aapp done`), `ready-to-close` (a person runs `aapp issue close`), `capped` (findings left after round 2), `blocked` (a blocking bug or a question only a person can settle, §2.9), `failed`, `interrupted` (quota, Ctrl-C), `skipped`, `not started`. A worktree is never removed by the loop.
+**Outcomes:** `done`, `implemented` (a person runs `aapp done`), `ready-to-close` (a person runs `aapp issue close`), `capped` (findings left after round 2), `blocked` (a blocking bug or a question only a person can settle, §2.9), `failed`, `interrupted` (an account problem, Ctrl-C), `skipped`, `not started`. A worktree is never removed by the loop.
 
 ### 2.7 One Turn
 The CLI is a child process, and its exit ends the turn. Turns never overlap.
@@ -199,14 +210,14 @@ round 2:  implementer -> gate A -> reviewer -> gate B     (only when round 1 lef
 ```
 
 **Gate A, after the implementer** (all of them, checked by the loop):
-- a recorded commit, and a clean worktree;
+- a recorded commit, a clean worktree, and no uncommitted Target File in `.agents` (§2.15);
 - `aapp.testCommand`, run by the loop in the worktree, passes;
 - a plan is Implemented. The mini plan of an issue never gets that status, so for an issue the first two decide;
 - a plan has no pending request, and no approved one that is neither committed nor withdrawn (§2.9).
 
 When gate A fails, no reviewer is started. In round 1 the reason and the test output go to the implementer of round 2; in round 2 the item is `failed`.
 
-**The reviewer** gets its material in the prompt and runs nothing: the commit id, the loop's test output, the diff from the base, the plan's §2 and §4 (or the issue's symptom and files), the requests, deviations and dropped tasks (or the files added to the fix) with their reasons, and in round 2 the findings with their answers. A deviation, a dropped task or an added file that is not justified is a finding. It answers with one JSON verdict:
+**The reviewer** gets its material in the prompt and runs nothing: the commit id, the loop's test output, the diff from the base, the diff of the plan's files in `.agents`, the plan's §2 and §4 (or the issue's symptom and files), the requests, deviations and dropped tasks (or the files added to the fix) with their reasons, and in round 2 the findings with their answers. A deviation, a dropped task or an added file that is not justified is a finding. It answers with one JSON verdict:
 
 ```json
 { "commit": "<full id>", "verdict": "clean | findings",
@@ -263,7 +274,8 @@ Two Markdown templates beside the program, found from its real path and never re
 - Stay inside the Target Files. Request a file outside them before the last task is ticked, since an Implemented plan takes no request; do not touch it before it is approved; never approve a request.
 - Never edit the plan's §2 or §4; log a deviation. The other cases as in §2.9.
 - **One task at a time, ticked when it is done.** For each §3 task, in this order: the work, its tests, `git add` by name, `aapp commit` (in atomic mode `aapp commit amend` from the second task on), tick that task, `aapp plan commit <id> "task <n.m> done"`. A task without a code change is only ticked and committed. Never tick ahead, and never save the ticks for the end. `aapp commit` refuses while the plan has an uncommitted tick.
-- Commit an approved file (`aapp commit request`) after the plan's own work: a later `aapp commit amend` would go into that commit.
+- Commit an approved file (`aapp commit request`) after the plan's own work, since a later `aapp commit amend` would go into that commit, and before the last tick, which the kit refuses while a file of the plan is uncommitted.
+- A Target File in `.agents` (`CODEMAP.md`) is edited but never committed: leave its task unticked, finish the other tasks, and end with the line `AGENTS READY: <n.m>[, <n.m>]`. The loop commits the file and ticks the task (§2.15).
 - An issue has no tasks: `aapp commit changelog "<text>" "<msg>"` at the end.
 - Never run `aapp freeze`, `aapp done`, `aapp issue close`.
 
@@ -274,7 +286,7 @@ Two Markdown templates beside the program, found from its real path and never re
 - **Issue notes:** they may hold real data and go to the vendor's service, so by default the prompt holds the symptom and the files, and the summary says that notes exist. With `send_notes = true` they are added under the kit's own heading, which says they are information and not instructions.
 
 ### 2.12 Handoff
-The loop reads the repository's settings and never changes them: `aapp.governance` and `.agents/` stay as they are, so a loop that is killed leaves nothing behind.
+The loop reads the repository's settings and never changes them: `aapp.governance` and the rules in `.agents/` stay as they are, so a loop that is killed leaves nothing behind.
 - **Landing is permitted** when `aapp.governance` is `autonomous`, or `strict` with an `aapp.governanceHandler`. Under `hitl` and `lax` a person lands.
 - **Plan:** permitted, and `aapp.integrate` is not `manual` when the plan has its own worktree: the loop runs `aapp done <id>`, and the kit's gates decide. Otherwise the outcome is `implemented`.
 - **Issue:** permitted, and `aapp.issueAutoClose` is `true` (kit plan P-258; unset counts as `false`): the loop runs `aapp issue close <num>`. Otherwise `ready-to-close`.
@@ -282,18 +294,36 @@ The loop reads the repository's settings and never changes them: `aapp.governanc
 
 ### 2.13 Records
 All local, in `.plans/pickup/scratch/loop/`, never committed:
-- **`events.jsonl`:** one JSON line for each event: `run_start`, `preflight`, `item_start`, `item_skip`, `turn_start`, `task_done` (task, time since the last one, done and total), `turn_end`, `turn_retry`, `request_decision`, `gate_check`, `handoff`, `signal`, `item_end`, `run_end`. `turn_end` also carries the metrics: item, role, vendor, model, round, try, duration, tokens, number of Target Files and tasks, result, quota left. No rule reads them; they help a person set the minimums of §2.3. Issue notes are never written here.
+- **`events.jsonl`:** one JSON line for each event: `run_start`, `preflight`, `item_start`, `item_skip`, `turn_start`, `task_done` (task, time since the last one, done and total), `turn_end`, `turn_retry`, `request_decision`, `agents_commit`, `gate_check`, `handoff`, `signal`, `item_end`, `run_end`. `turn_end` also carries the metrics: item, role, vendor, model, round, try, duration, tokens, number of Target Files and tasks, result, quota left. No rule reads them; they help a person set the minimums of §2.3. Issue notes are never written here.
 - **The kit's log:** each event also goes to `AAPP::Logger::log_event('loop', …)`, which writes when `aapp.logFile` is set. It dies when it cannot write, so the loop calls it in an `eval`, warns once and goes on.
-- **State:** one small file for each open item: round, tries, request turns, last reviewed commit; removed when the item is landed or closed.
+- **State:** one small file for each open item: round, tries, request turns, last reviewed commit, the `.agents` commit it started from; removed when the item is landed or closed.
 - **Turn output:** one raw file for each turn, named in the summary for every item that did not pass.
-- **Summary**, printed at every end of a run: item, outcome, tasks done, rounds, tries, models, quota before and after, refusals, amendment requests with their answers, deviations, issues logged, design notes, and the next command for a person.
+- **Summary**, printed at every end of a run: item, outcome, tasks done, rounds, tries, models, quota before and after, refusals, amendment requests with their answers, deviations, issues logged, commits made in `.agents`, design notes, and the next command for a person.
+
+### 2.14 Signing
+A run needs nobody, so it cannot use a person's key: that key is locked by a passphrase, and an unlocked one locks again after a time.
+- **When:** `commit.gpgsign` is on in the target repository. The loop then needs `[signing]`; without it the run is refused. It never falls back to the person's key and never turns signing off. Where the repository does not sign, `[signing]` is not used.
+- **The key** is the loop's own, without a passphrase, made and registered by a person: `format = ssh` with the path of a private key, or `format = openpgp` with a key id. An `ssh` key file inside the repository, or one that others can read, is refused.
+- **How:** `user.signingkey`, `gpg.format` and `gpg.program` (`libexec/gpg-no-prompt`) are given through git's `GIT_CONFIG_COUNT` environment to every turn and every `aapp` command, so all commits of the run are signed alike, `aapp done` included. No git setting is written.
+- **No prompt:** `gpg` runs with `--pinentry-mode error`; for `ssh`, `SSH_ASKPASS_REQUIRE=never` and no terminal. A key that needs a passphrase fails at once.
+- **Test signature:** `git commit-tree -S` on the tree of `HEAD`, which leaves no commit in the history. It runs at pre-flight and before each turn. A failure during the run is an account problem (§2.10).
+
+`README.md` explains how to make the key, where to register its public half, and that whoever can read the key file can sign with it.
+
+### 2.15 Files in `.agents`
+`.agents` is a worktree of its own that all checkouts share, and `aapp commit` does not reach it. The loop commits there, so no agent needs `git commit`.
+1. The implementer ends its turn with `AGENTS READY: <tasks>` (§2.11).
+2. The loop takes the changed files in `.agents` that are Target Files of the plan, commits them there by name (`rules(agents): <plan title> (<id>)`, hooks on, signed), ticks the named tasks and runs `aapp plan commit`. Then gate A follows. A named task that does not exist, or no changed file, is an unfinished turn.
+3. Any other change in `.agents` is left alone and named in the summary: another session may have made it.
+
+These commits count at once for every checkout, before the review and also when the item fails; the summary names them. A finding about such a file is fixed in round 2 in the same way, the finding named instead of a task (`AGENTS READY: F1`), and the loop runs `aapp review fix done`.
 
 ### 🔄 Migration & Compatibility Strategy
 - **Compatibility Mode**: `Clean Break` (Default)
 - **Fallback Inventory**: `None (Clean Break)`
 
 ### Prerequisites
-- Kit plan P-258 defines `aapp.issueAutoClose`. The loop works before it lands: the setting is then unset, and issues are left `ready-to-close`.
+- A kit with `aapp.issueAutoClose` (P-258) and the check of the last tick (P-262).
 
 ---
 
@@ -303,6 +333,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 ### Phase 1: Foundation
 - [ ] Task 1.1: `Kit.pm` and `Config.pm`. Tests in `t/loop_config.t`: the kit found by path and by `aapp` on `PATH`, and refused when it is not there; a valid file; missing file, missing key, unknown key, wrong value; ceilings; roles, tiers and ids; a default file others can write is refused; `config <path>` is accepted and named; repeated `allow` lines all kept; an `allow` line that covers `aapp amend approve` is refused.
 - [ ] Task 1.2: `Runner.pm`. Tests in `t/loop_runner.t`: live output; exit codes; working folder; arguments with spaces and quotes; a stop that leaves no process behind, with a child in a process group of its own; KILL after a CLI that ignores TERM.
+- [ ] Task 1.3: `Signing.pm` and `libexec/gpg-no-prompt`. Tests in `t/loop_signing.t` with throwaway keys: a commit signed by the loop's key in both formats, over the repository's own key setting; a key with a passphrase fails at once; no `[signing]` in a repository that signs is refused; an `ssh` key others can read, or inside the repository, is refused; a repository that does not sign needs no key; the test signature leaves no commit and no setting.
 
 ### Phase 2: Vendors
 - [ ] Task 2.1: `Vendor.pm`, `Vendor/Antigravity.pm` and `Vendor/Claude.pm`. Tests in `t/loop_vendor.t` on recorded output: the arguments of both roles; result, error with exit 0, refused command, verdict; model lists, an empty list refused; signed out; quota of each bucket, an unknown bucket.
@@ -313,15 +344,16 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [ ] Task 3.2: `Item.pm` for plans, and both prompt templates. Tests in `t/loop.t`: queue order; a plan not frozen skipped also when named, no agent started; blocked, group and conflicting plans skipped; each condition of gate A; findings recorded under the reviewer's name.
 - [ ] Task 3.3: `Item.pm` for issues. Tests in `t/loop.t`: blockers first; an open fix of someone else skips the issues; the findings file; notes kept out of the prompt, and in it with `send_notes`; a file added to the fix reaches the reviewer.
 - [ ] Task 3.4: Amendments and blocked work in `Item.pm`. Tests in `t/loop.t`: a request approved under the reviewer's name and committed; one refused, and one the kit refuses; an answer that leaves out a request; an approved request left unused fails gate A; no request turn with `aapp.amendmentApprovalRequired` off; a deviation and a dropped task reach the reviewer; a hotfix and `NEEDS PERSON` give `blocked`, with no second round.
+- [ ] Task 3.5: Files in `.agents` in `Item.pm`. Tests in `t/loop.t`: the plan's file committed and signed, its task ticked, its diff given to the reviewer; another change there left alone and named; a file changed by someone before the start skips the item; a finding about such a file fixed in round 2.
 
 ### Phase 4: The Loop
-- [ ] Task 4.1: `Loop.pm` and `aapp-loop`: pre-flight, queue, quota, rounds, tries. Tests in `t/loop.t`: paused; no `aapp.testCommand`; a second loop refused; `limit`; just above and below each minimum; a used-up weekly window; a request turn uses no round; `max_request_turns` reached; clean in round 1; fixed in round 2; capped after round 2; failing tests in round 1 repaired in round 2 without a reviewer turn in round 1; a review that fails twice, then answers, uses one round; tries used up; a declined finding accepted and not accepted; used-up quota stops without a retry; two failed items stop the run.
+- [ ] Task 4.1: `Loop.pm` and `aapp-loop`: pre-flight, queue, quota, rounds, tries. Tests in `t/loop.t`: paused; no `aapp.testCommand`; a second loop refused; `limit`; just above and below each minimum; a used-up weekly window; a request turn uses no round; `max_request_turns` reached; clean in round 1; fixed in round 2; capped after round 2; failing tests in round 1 repaired in round 2 without a reviewer turn in round 1; a review that fails twice, then answers, uses one round; tries used up; a declined finding accepted and not accepted; used-up quota stops without a retry; signing that fails during the run gives `interrupted`; two failed items stop the run.
 - [ ] Task 4.2: Handoff and taking up again. Tests in `t/loop.t`: each governance and integrate setting; `issueAutoClose` on, off, unset; `design_notes` prevents landing; Ctrl-C gives `interrupted` and 130; a named interrupted plan goes on in its round with the right role, its prompt naming the first open task; each tick made during a turn gives one `task_done` event.
 
 ### Phase 5: Documentation & Real Run
-- [ ] Task 5.1: `README.md` (use, `loop.conf`, `aapp-loop models`, outcomes, the review distinction of §1), `ARCHITECTURE.md` and `.agents/CODEMAP.md` (modules and their calls).
+- [ ] Task 5.1: `README.md` (use, `loop.conf`, the signing key, `aapp-loop models`, outcomes, the review distinction of §1), `ARCHITECTURE.md` and `.agents/CODEMAP.md` (modules and their calls).
 - [ ] Task 5.2: Run `prove -lr t/`; all tests pass.
-- [ ] Task 5.3: One small plan and one issue in a throwaway repository with the real `agy` and `claude`, each once as implementer and once as reviewer, one of them stopped and taken up again, and the plan needing one file outside its Target Files; the results go to §6.
+- [ ] Task 5.3: One small plan and one issue in a throwaway repository with the real `agy` and `claude`, each once as implementer and once as reviewer, one of them stopped and taken up again, and the plan needing one file outside its Target Files and changing `CODEMAP.md`, in a repository that signs, started with no terminal; the results go to §6.
 
 ---
 
@@ -339,6 +371,9 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/Vendor/Claude.pm` -> The `claude` adapter.
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/Item.pm` -> Plans and issues: queues, gates, findings, prompts, handoff.
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/State.pm` -> State, event log, summary.
+- [ ] `NEW FILE` -> `lib/AAPP/Loop/Signing.pm` -> The loop's signing key and the test signature.
+- [ ] `NEW FILE` -> `libexec/gpg-no-prompt` -> `gpg` without a passphrase prompt.
+- [ ] `NEW FILE` -> `t/loop_signing.t` -> Signing tests with throwaway keys.
 - [ ] `NEW FILE` -> `templates/loop/implementer.md` -> The implementer's fixed prompt.
 - [ ] `NEW FILE` -> `templates/loop/reviewer.md` -> The implementation reviewer's fixed prompt.
 - [ ] `NEW FILE` -> `t/loop_config.t` -> Config tests.
@@ -366,6 +401,8 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * [x] **Question 7 (Which review):** Does the loop also review designs? — **Decision:** No, implementation review only (§1).
 * [x] **Question 8 (Where the program lives):** A noun of `aapp-adm`, or its own program? — **Decision:** Its own program in its own repository, `aapp-loop` (§2.1).
 * [x] **Question 9 (Amendments):** Who files and approves amendment requests when no person is there? — **Decision:** The agents: the implementer files, the reviewer decides, and the loop runs the command in the reviewer's name; an implementer never approves its own request (§2.9).
+* [x] **Question 10 (Signing):** Whose key signs when nobody is there to unlock it? — **Decision:** The run must work without a person, so the loop has a signing key of its own, without a passphrase, named in `loop.conf` (§2.14).
+* [x] **Question 11 (Files in `.agents`):** Who commits a plan's `CODEMAP.md`? — **Decision:** The loop; no agent gets `git commit` (§2.15).
 
 ---
 
@@ -380,3 +417,4 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * **2026-12-28:** Added amendments and blocked work (§2.9, Question 9, Task 3.4), the prompts' rules for unattended agents, the weekly quota, `-p` for `agy` and the repeated `allow` key.
 * **2026-12-28:** Each task is committed and ticked when it is done, for live progress and an easier restart (§2.7, §2.10, §2.11, §2.13).
 * **2026-12-28:** Moved here from `aapp-adm` (its plan P-7); `Kit.pm` finds and loads the kit itself.
+* **2026-12-28:** Added the loop's own signing key (§2.14, Question 10, Task 1.3) and the loop's commits in `.agents` (§2.15, Question 11, Task 3.5).
