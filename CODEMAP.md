@@ -9,12 +9,23 @@
 ---
 
 ## 🏗️ 1. Core Modules & Owners
-No module exists yet. The plan that adds one records its contract here.
+* **`aapp-loop`**: Executable entry point; sets UTF-8, prepends `lib/` to `@INC`, calls `AAPP::Loop::main`.
+* **`AAPP::Loop` (`lib/AAPP/Loop.pm`)**: `parse_args(@argv)`, `main(\@argv, base_dir => $dir)`, `cmd_models($opts, $kit_base)`. Orchestrates pre-flight, lock, queue loop, rounds/tries, Ctrl-C handling, and summary printing.
+* **`AAPP::Loop::Kit` (`lib/AAPP/Loop/Kit.pm`)**: `find_kit($explicit)`, `is_kit($dir)`, `load_kit($explicit)`, `find_in_path($name)`, `sys_conf_dir()`. Only module that locates the kit.
+* **`AAPP::Loop::Config` (`lib/AAPP/Loop/Config.pm`)**: `default_path()`, `load($path, explicit => 0|1)`, `is_forbidden_allow($prefix)`, `propose($cfg, \%available)`. Fail-closed INI parser and validator for `loop.conf`.
+* **`AAPP::Loop::Runner` (`lib/AAPP/Loop/Runner.pm`)**: `start(%opt)`, `wait($handle, %opt)`, `stop($handle, grace => $s)`, `run(%opt)`. Forks/execs directly (no shell) in its own session/process group; TERM then KILL cleanup.
+* **`AAPP::Loop::Signing` (`lib/AAPP/Loop/Signing.pm`)**: `prepare(repo => $r, config => \%c, libexec => $d)`, `test_signature(repo => $r, env => \%env)`. Configures `GIT_CONFIG_COUNT` and runs non-destructive `git commit-tree -S`.
+* **`AAPP::Loop::Vendor` (`lib/AAPP/Loop/Vendor.pm`)**: `get($name)`, `names()`, `is_account_error($text)`. Dispatches to vendor adapters:
+  * **`AAPP::Loop::Vendor::Antigravity` (`lib/AAPP/Loop/Vendor/Antigravity.pm`)**: `build_cmd`, `build_settings`, `parse_event`, `parse_result`, `parse_models`, `parse_quota`, `auth_status`.
+  * **`AAPP::Loop::Vendor::Claude` (`lib/AAPP/Loop/Vendor/Claude.pm`)**: `build_cmd`, `parse_event`, `parse_result`, `auth_status`.
+* **`AAPP::Loop::State` (`lib/AAPP/Loop/State.pm`)**: `new(root => $r)`, `event($type, %fields)`, `save_item`, `load_item`, `remove_item`, `save_turn_output`, `record_summary`, `format_summary`. Local files live in `.plans/pickup/scratch/loop/`.
+* **`AAPP::Loop::Item` (`lib/AAPP/Loop/Item.pm`)**: `load_template`, `aapp_cmd`, `plan_status_json`, `amend_status_json`, `normalize_status`, `issue_findings_path`, `write_issue_findings`, `clean_closed_issue_findings`, `validate_verdict`, `validate_request_answers`, `plan_tasks`, `check_gate_a`, `gate_b_decision`, `can_land`, `implementer_prompt`, `reviewer_prompt`, `parse_agents_ready`, `parse_needs_person`.
+* **Helpers (`libexec/gpg-sign`, `libexec/passphrase`)**: Non-interactive GPG signing wrapper and `SSH_ASKPASS` / passphrase reader executing `AAPP_LOOP_PASSPHRASE_CMD` without a shell.
 
 ---
 
 ## 🛑 2. Shared Utilities (Look Here First)
-No shared utility exists yet. Check the kit's modules and the Perl core modules before writing one.
+Check the kit's modules and Perl core modules (`JSON::PP`, `IO::Select`, `POSIX`, `Time::HiRes`, `File::Temp`, `File::Path`, `File::Spec`, `Cwd`) before adding any utility.
 
 ---
 
