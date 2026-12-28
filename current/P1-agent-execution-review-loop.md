@@ -68,7 +68,8 @@ aapp-loop models              [ config <path> ] [ kit <path> ]
 | `lib/AAPP/Loop/Item.pm` | A plan or an issue: queues, start, tests, gates, findings, prompts, handoff |
 | `lib/AAPP/Loop/State.pm` | Local state, the event log, the summary table |
 | `lib/AAPP/Loop/Signing.pm` | The environment that makes git sign with the loop's key, and the test signature |
-| `libexec/gpg-no-prompt` | Runs `gpg` so that it fails instead of asking for a passphrase |
+| `libexec/gpg-sign` | Runs `gpg` with the passphrase of `libexec/passphrase`, or without a prompt when none is configured |
+| `libexec/passphrase` | Runs `passphrase_cmd` and prints its first line; `ssh` calls it as its askpass program |
 | `templates/loop/implementer.md`, `templates/loop/reviewer.md` | The fixed part of the prompts |
 
 - The kit's verbs (`start`, `issue fix`, `review flag`, `done`, `issue close`) run as `aapp` subprocesses; a plan's state is read after each step with `aapp plan status <id> json`, so nothing stale from the loop's own process is used.
@@ -113,8 +114,9 @@ allow = prove
 send_notes = false
 
 [signing]
-format = ssh
-key    = <path of the loop's own key>
+format         = ssh
+key            = <path of the loop's own key>
+passphrase_cmd = <a command that prints its passphrase>
 
 [vendor.antigravity]
 cmd        = agy
@@ -137,7 +139,7 @@ effort_high = medium
 - **`allow`** holds the commands an implementer may run, each a prefix. The key repeats, and every line counts. The project's own test command belongs here as well. Skipping all permissions is never used.
 - **Never allowed:** a line that lets an implementer run `aapp amend approve`, `refuse` or `decision` refuses the config, also a shorter prefix such as `aapp amend` or `aapp`: the kit itself does not stop an agent from approving its own request.
 - For an issue the loop adds `aapp issue fix <num> file` itself, for that issue only.
-- **`[signing]`** names the key that signs every commit of a run (§2.14). It is needed only where the repository signs its commits.
+- **`[signing]`** names the key that signs every commit of a run (§2.14). It is needed only where the repository signs its commits. `passphrase_cmd` is the one optional key of the file.
 
 ### 2.4 `aapp-loop models`
 Models change often, so the config is refreshed from what the CLIs offer.
@@ -303,12 +305,14 @@ All local, in `.plans/pickup/scratch/loop/`, never committed:
 ### 2.14 Signing
 A run needs nobody, so it cannot use a person's key: that key is locked by a passphrase, and an unlocked one locks again after a time.
 - **When:** `commit.gpgsign` is on in the target repository. The loop then needs `[signing]`; without it the run is refused. It never falls back to the person's key and never turns signing off. Where the repository does not sign, `[signing]` is not used.
-- **The key** is the loop's own, without a passphrase, made and registered by a person: `format = ssh` with the path of a private key, or `format = openpgp` with a key id. An `ssh` key file inside the repository, or one that others can read, is refused.
-- **How:** `user.signingkey`, `gpg.format` and `gpg.program` (`libexec/gpg-no-prompt`) are given through git's `GIT_CONFIG_COUNT` environment to every turn and every `aapp` command, so all commits of the run are signed alike, `aapp done` included. No git setting is written.
-- **No prompt:** `gpg` runs with `--pinentry-mode error`; for `ssh`, `SSH_ASKPASS_REQUIRE=never` and no terminal. A key that needs a passphrase fails at once.
+- **The key** is the loop's own, made and registered by a person: `format = ssh` with the path of a private key, or `format = openpgp` with a key id. An `ssh` key file inside the repository, or one that others can read, is refused.
+- **How:** `user.signingkey`, `gpg.format` and `gpg.program` (`libexec/gpg-sign`) are given through git's `GIT_CONFIG_COUNT` environment to every turn and every `aapp` command, so all commits of the run are signed alike, `aapp done` included. No git setting is written.
+- **The passphrase:** `passphrase_cmd` is any command that prints it on its first line; the loop knows no password store by name. It is run as a list of words, without a shell, each time a signature needs it. `gpg` gets the answer with `--pinentry-mode loopback` and `--passphrase-fd`, `ssh` through `SSH_ASKPASS` with `SSH_ASKPASS_REQUIRE=force`. The passphrase is never an argument, an environment variable, or part of a file, an event or a message of the loop.
+- **Without `passphrase_cmd`** the key has no passphrase: `gpg` runs with `--pinentry-mode error`, `ssh` with `SSH_ASKPASS_REQUIRE=never`.
+- **No prompt:** no terminal is given in either case. A command that fails or prints nothing, a wrong passphrase, or a key that needs one with no command set, fails at once.
 - **Test signature:** `git commit-tree -S` on the tree of `HEAD`, which leaves no commit in the history. It runs at pre-flight and before each turn. A failure during the run is an account problem (§2.10).
 
-`README.md` explains how to make the key, where to register its public half, and that whoever can read the key file can sign with it.
+`README.md` explains how to make the key, where to register its public half, how to write a `passphrase_cmd`, and that the agents run as the same user: what the loop can read or call to sign, they could too.
 
 ### 2.15 Files in `.agents`
 `.agents` is a worktree of its own that all checkouts share, and `aapp commit` does not reach it. The loop commits there, so no agent needs `git commit`.
@@ -333,7 +337,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 ### Phase 1: Foundation
 - [ ] Task 1.1: `Kit.pm` and `Config.pm`. Tests in `t/loop_config.t`: the kit found by path and by `aapp` on `PATH`, and refused when it is not there; a valid file; missing file, missing key, unknown key, wrong value; ceilings; roles, tiers and ids; a default file others can write is refused; `config <path>` is accepted and named; repeated `allow` lines all kept; an `allow` line that covers `aapp amend approve` is refused.
 - [ ] Task 1.2: `Runner.pm`. Tests in `t/loop_runner.t`: live output; exit codes; working folder; arguments with spaces and quotes; a stop that leaves no process behind, with a child in a process group of its own; KILL after a CLI that ignores TERM.
-- [ ] Task 1.3: `Signing.pm` and `libexec/gpg-no-prompt`. Tests in `t/loop_signing.t` with throwaway keys: a commit signed by the loop's key in both formats, over the repository's own key setting; a key with a passphrase fails at once; no `[signing]` in a repository that signs is refused; an `ssh` key others can read, or inside the repository, is refused; a repository that does not sign needs no key; the test signature leaves no commit and no setting.
+- [ ] Task 1.3: `Signing.pm`, `libexec/gpg-sign` and `libexec/passphrase`. Tests in `t/loop_signing.t` with throwaway keys: a commit signed by the loop's key in both formats, over the repository's own key setting; the same with a passphrase from `passphrase_cmd`; a command that fails, prints nothing or prints a wrong passphrase, and a key with a passphrase but no command, fail at once; the passphrase is in no event, message or output file; no `[signing]` in a repository that signs is refused; an `ssh` key others can read, or inside the repository, is refused; a repository that does not sign needs no key; the test signature leaves no commit and no setting.
 
 ### Phase 2: Vendors
 - [ ] Task 2.1: `Vendor.pm`, `Vendor/Antigravity.pm` and `Vendor/Claude.pm`. Tests in `t/loop_vendor.t` on recorded output: the arguments of both roles; result, error with exit 0, refused command, verdict; model lists, an empty list refused; signed out; quota of each bucket, an unknown bucket.
@@ -372,7 +376,8 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/Item.pm` -> Plans and issues: queues, gates, findings, prompts, handoff.
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/State.pm` -> State, event log, summary.
 - [ ] `NEW FILE` -> `lib/AAPP/Loop/Signing.pm` -> The loop's signing key and the test signature.
-- [ ] `NEW FILE` -> `libexec/gpg-no-prompt` -> `gpg` without a passphrase prompt.
+- [ ] `NEW FILE` -> `libexec/gpg-sign` -> `gpg` for signing, never with a prompt.
+- [ ] `NEW FILE` -> `libexec/passphrase` -> Prints the passphrase of `passphrase_cmd`.
 - [ ] `NEW FILE` -> `t/loop_signing.t` -> Signing tests with throwaway keys.
 - [ ] `NEW FILE` -> `templates/loop/implementer.md` -> The implementer's fixed prompt.
 - [ ] `NEW FILE` -> `templates/loop/reviewer.md` -> The implementation reviewer's fixed prompt.
@@ -401,7 +406,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * [x] **Question 7 (Which review):** Does the loop also review designs? — **Decision:** No, implementation review only (§1).
 * [x] **Question 8 (Where the program lives):** A noun of `aapp-adm`, or its own program? — **Decision:** Its own program in its own repository, `aapp-loop` (§2.1).
 * [x] **Question 9 (Amendments):** Who files and approves amendment requests when no person is there? — **Decision:** The agents: the implementer files, the reviewer decides, and the loop runs the command in the reviewer's name; an implementer never approves its own request (§2.9).
-* [x] **Question 10 (Signing):** Whose key signs when nobody is there to unlock it? — **Decision:** The run must work without a person, so the loop has a signing key of its own, without a passphrase, named in `loop.conf` (§2.14).
+* [x] **Question 10 (Signing):** Whose key signs when nobody is there to unlock it? — **Decision:** The run must work without a person, so the loop has a signing key of its own, named in `loop.conf`. Its passphrase, if it has one, comes from a command the person sets, so any password store fits (§2.14).
 * [x] **Question 11 (Files in `.agents`):** Who commits a plan's `CODEMAP.md`? — **Decision:** The loop; no agent gets `git commit` (§2.15).
 
 ---
@@ -418,3 +423,4 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * **2026-12-28:** Each task is committed and ticked when it is done, for live progress and an easier restart (§2.7, §2.10, §2.11, §2.13).
 * **2026-12-28:** Moved here from `aapp-adm` (its plan P-7); `Kit.pm` finds and loads the kit itself.
 * **2026-12-28:** Added the loop's own signing key (§2.14, Question 10, Task 1.3) and the loop's commits in `.agents` (§2.15, Question 11, Task 3.5).
+* **2026-12-28:** Added `passphrase_cmd`: the signing key's passphrase comes from any command (§2.14, Question 10).
