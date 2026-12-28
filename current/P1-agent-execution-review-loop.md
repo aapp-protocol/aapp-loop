@@ -4,12 +4,12 @@
 * **Target Issue:** none
 * **Plan ID:** P-1
 * **Changelog:** Added: `aapp-loop`, which works through frozen plans and queued issues unattended: an implementer agent, then an implementation review by a second agent, at most two rounds each
-* **Commit Mode:** atomic
+* **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
 * **Base:** `b3b0b0c` (develop)
 * **Worktree:** .workspace/P1 (plan/P1-agent-execution-review-loop)
-* **Commits:** none
+* **Commits:** `378d608`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
@@ -428,6 +428,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-28:** Commit Mode switched to microcommits (config) for 378d608.
 * **2026-12-28:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-27:** Plan initialized in `aapp-adm` via `aapp draft agent-execution-review-loop` (moved loop implementation from `agent-planning-kit` `P-258` into the registered `aapp-adm` companion repository).
 * **2026-12-27:** Authored blueprint for `aapp-adm loop` (`AAPP::Adm::Loop`), `agents.conf` vendor/model tiers, 2-round cap, and config-driven completion handoff.
