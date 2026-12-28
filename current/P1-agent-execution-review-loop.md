@@ -473,6 +473,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F27** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Quota, left of F7: the agy value is read once and cached for the whole run, so later items use an old one; the cache is keyed by vendor, not by model group; claude /usage is not asked before the first turn; only the first item left over is listed as not started, without the reset time. — open
 - **F28** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Models, left of F8 and F17: _check_models_available passes when agy models fails or gives an empty list, a silent fallback where §2.4 and §2.5 refuse; claude models are never checked. aapp-loop models still writes fixed short names for claude and reports its roles as ok without asking. — open
 - **F29** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Antigravity.pm` · The fix of F11 dropped -p. By agy --help --input-format belongs to print mode, which -p starts, and §2.7 names -p. No trial with the real agy has run since; check that it reads the prompt from stdin and ends by itself, and keep the recorded output for the test. — open
+- **F30** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · wait decodes each 8 KB read by itself: a character split between two reads stays undecoded bytes. Proved: 20000 dashes through cat come back as 60000 characters. Findings and verdict texts can arrive damaged. Keep the incomplete tail, or decode the whole at the end. — open
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
