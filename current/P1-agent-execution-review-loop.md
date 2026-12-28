@@ -477,6 +477,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F31** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The stop rules of §2.6 are missing: with planWorktrees off, plans must stop after one that is not archived; issues must stop after one left open, and an open fix of someone else must skip them at once. Now the next aapp issue fix waits aapp.issueFixWait, 5 minutes by default. — open
 - **F32** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Landing: when aapp done or aapp issue close refuses, the item ends implemented or ready-to-close without the reason of the kit in the summary, and its state file is already removed (§2.13: removed when landed or closed). — open
 - **F33** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Live progress, left of F16: during a turn the screen shows only ticks of the implementer, not the time elapsed or the last activity (§2.7); on_line is never passed. task_done carries neither the task nor the time since the last one (§2.13), and two ticks between two checks give one event. — open
+- **F34** 2026-12-28 · Claude · `t/loop.t` · Tests, left of F18: still none runs main or _run_item with a mock CLI, and the tests named in tasks 3.2 to 4.2 for rounds, tries, requests, quota, landing, a second loop and taking up again are missing; openpgp signing has none (task 1.3). The first finding of this review would have shown in one such test. — open
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
