@@ -445,4 +445,5 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 
 ## 🔍 7. Implementation Review
 - **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — open
+- **F2** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · check_gate_a reads the status of an amendment request; the kit calls the field state. Pending and approved requests pass gate A (§2.8). The test uses the wrong field too. — open
 
