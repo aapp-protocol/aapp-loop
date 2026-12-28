@@ -475,6 +475,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F29** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Antigravity.pm` · The fix of F11 dropped -p. By agy --help --input-format belongs to print mode, which -p starts, and §2.7 names -p. No trial with the real agy has run since; check that it reads the prompt from stdin and ends by itself, and keep the recorded output for the test. — open
 - **F30** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · wait decodes each 8 KB read by itself: a character split between two reads stays undecoded bytes. Proved: 20000 dashes through cat come back as 60000 characters. Findings and verdict texts can arrive damaged. Keep the incomplete tail, or decode the whole at the end. — open
 - **F31** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · The stop rules of §2.6 are missing: with planWorktrees off, plans must stop after one that is not archived; issues must stop after one left open, and an open fix of someone else must skip them at once. Now the next aapp issue fix waits aapp.issueFixWait, 5 minutes by default. — open
+- **F32** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Landing: when aapp done or aapp issue close refuses, the item ends implemented or ready-to-close without the reason of the kit in the summary, and its state file is already removed (§2.13: removed when landed or closed). — open
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
