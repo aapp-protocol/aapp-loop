@@ -5,22 +5,27 @@
 ---
 
 ## 🚀 1. Executive Summary & Philosophy
-* **Primary Purpose:** [What the application does]
+* **Primary Purpose:** `aapp-loop` works through frozen AAPP plans and queued issues unattended. An implementer agent does the work, a second agent reviews the implementation, in a bounded number of rounds.
 * **Core Pillars:**
-  * **Zero Non-Core Dependencies:** Lean build footprint, favoring native runtime APIs over heavy external packages.
-  * **High Throughput / Low Overhead:** Performance-first architecture.
+  * **Implementation Review Only:** A design is reviewed before the freeze, in the plan's RFC, never here.
+  * **Results, Not Reports:** The loop's own test run, the commit and a valid verdict decide, never an agent's word.
+  * **Bounded and Safe to Stop:** Rounds, tries and items are limited; an interrupted item keeps its worktree and can be taken up again.
+  * **Core Perl First:** Perl core modules, and the kit's code loaded, never copied.
+* **State:** No code yet; the first design is in `.plans/current/`.
 
 ---
 
 ## ⚙️ 2. Technology Stack & Runtime
-* **Core Language Runtime:** [e.g. Perl 5.34+ / Node.js 20+ / Go / Rust / Python]
-* **Dependencies:** Core / Standard library only.
+* **Core Language Runtime:** Perl 5.26 or later.
+* **The kit:** loaded at run time, from the `aapp` on `PATH` or from `kit <path>`; its verbs run as `aapp` subprocesses.
+* **Agents:** the vendor CLIs `agy` and `claude`, installed and signed in by a person.
+* **Dependencies:** Perl core modules, and Git. The rule for others is in `.agents/PROJECT.MD` §3.
 
 ---
 
 ## 📂 3. Global Structural Mapping
 ```text
-├── src/               # Application source code
+├── README.md          # What the tool is and how to run it
 ├── .plans/             # Isolated planning worktree (mounted on orphan branch)
 │   ├── current/       # Active RFC blueprints
 │   ├── done/          # Completed blueprints & master ledger (000-archive-ledger.md)
@@ -30,6 +35,7 @@
 ├── .agents/            # Agent behavioral contracts & codemap worktree
 │   ├── AGENTS.md      # Agent behavioral contracts & protocol rules
 │   ├── CODEMAP.md     # Module ownership and interface registry
+│   ├── PROJECT.MD     # Project rules: style, dependencies, errors, testing
 │   ├── claude/        # Canonical Claude Code configuration (settings.json)
 │   └── skills/        # Universal AAPP skills (aapp-*/SKILL.md)
 ├── .claude/            # Gitignored Claude Code bridge (symlinked to .agents/)
@@ -39,11 +45,14 @@
 ├── CHANGELOG.md       # Public release notes & keep-a-changelog ledger
 └── ARCHITECTURE.md    # High-level architecture and invariants
 ```
+The code follows the standard Perl module layout: the executable at the top, `lib/`, `t/`, and the prompts in `templates/`.
 
 ---
 
 ## 🚦 4. Invariant Architectural Rules
 1. **Zero Reinvention:** Always check `CODEMAP.md` before creating helper functions.
-2. **State Isolation:** Follow the project's single source of truth pattern for memory and configuration.
-3. **Graceful Handling:** Always log structured errors and clean up filehandles/resources.
-4. **Documentation Synchronization:** Every implementation introducing new files, interfaces, or architectural contracts must update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
+2. **The Kit Decides:** The loop uses the kit's own verbs and gates. It never changes the target repository's `aapp.*` settings or its `.agents/`.
+3. **No Agent Judges Its Own Work:** An implementer never reviews its own work and never approves its own amendment request.
+4. **Fail Closed:** What is missing, unclear or unfinished is never counted as passed.
+5. **Nothing Left Running:** Stopping the loop ends the agent it started and the commands of that agent.
+6. **Documentation Synchronization:** Every implementation introducing new files, interfaces, or architectural contracts must update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
