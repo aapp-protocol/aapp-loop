@@ -483,7 +483,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F34** 2026-12-28 · Claude · `t/loop.t` · Tests, left of F18: still none runs main or _run_item with a mock CLI, and the tests named in tasks 3.2 to 4.2 for rounds, tries, requests, quota, landing, a second loop and taking up again are missing; openpgp signing has none (task 1.3). The first finding of this review would have shown in one such test. — done
 - **F35** 2026-12-28 · Claude · `templates/loop/implementer.md` · The prompt never tells the agent to read the rules of the project. Its first instruction must be: read .agents/AGENTS.md and .agents/PROJECT.MD in full, in parts if the tool limits a read, and .agents/CODEMAP.md, before any other step; where they say to stop and ask a person, this prompt holds instead. Nothing else brings them in: no CLAUDE.md, and the loop runs no /aapp. Fix this first. — done
 - **F36** 2026-12-28 · Claude · `templates/loop/reviewer.md` · The reviewer is not told to read the rules either, so it cannot judge the code by the conventions of the project. It has read tools: tell it to read .agents/AGENTS.md, .agents/PROJECT.MD and .agents/CODEMAP.md before its verdict. — done
-- **F37** 2026-12-28 · Claude · `lib/AAPP/Loop/Config.pm` · aapp help is not in the proposed allow list, though AGENTS.md tells an agent to run aapp help <verb> before it first uses a verb. With agy a refused command can end the whole turn. Add allow = aapp help to the list, and log the deviation from §2.3. — planned
+- **F37** 2026-12-28 · Claude · `lib/AAPP/Loop/Config.pm` · aapp help is not in the proposed allow list, though AGENTS.md tells an agent to run aapp help <verb> before it first uses a verb. With agy a refused command can end the whole turn. Add allow = aapp help to the list, and log the deviation from §2.3. — done
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
@@ -522,5 +522,5 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F34: Add regression tests for F25, F28, F30, F35, F36, F37 in t/loop.t and t/loop_runner.t
 - [x] F35: Make reading AGENTS.md, PROJECT.MD (in full) and CODEMAP.md the mandatory first step in implementer.md
 - [x] F36: Make reading AGENTS.md, PROJECT.MD and CODEMAP.md the mandatory first step in reviewer.md
-- [ ] F37: Add allow = aapp help to Config::propose and log deviation
+- [x] F37: Add allow = aapp help to Config::propose and log deviation
 
