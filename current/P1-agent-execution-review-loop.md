@@ -408,6 +408,9 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 ### 🛑 Out of Bounds (Do Not Touch)
 - [ ] `agent-planning-kit` -> The kit is loaded and called, never changed; `aapp.issueAutoClose` is P-258's, and design review stays with `aapp review draft` (§1).
 
+### Amendments
+- **DEV-1** 2026-12-28 · `lib/AAPP/Loop/Config.pm` · Add allow = aapp help to proposed loop.conf list (AGENTS.md directs running aapp help before first verb use; F37)
+
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
