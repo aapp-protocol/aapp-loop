@@ -458,7 +458,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F12** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · start writes all of stdin before any output is read: a CLI that prints more than a pipe holds before it has read its input deadlocks the loop. Proved with 500 KB to cat. — done
 - **F13** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · validate_verdict and validate_request_answers call decode_json, which expects bytes, on text already decoded: an answer with a character above U+00FF (a dash, an arrow) dies with Wide character and uses up a try. Use JSON::PP->new->decode, as parse_event does. — done
 - **F14** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Landing (§2.12) is missing: can_land is never called, so nothing runs aapp done or aapp issue close; every item ends implemented or ready-to-close. can_land also takes an unset aapp.integrate as manual and refuses a plan without a worktree, neither of which §2.12 says. — done
-- **F15** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Round 2 and retaken items lack their context: the reviewer gets no earlier findings with answers, deviations, dropped tasks or .agents diff; the implementer gets no F numbers and no first open task (plan_tasks is unused). A decline not accepted is not flagged again. Last reviewed commit, request turns and .agents base are not saved. — planned
+- **F15** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Round 2 and retaken items lack their context: the reviewer gets no earlier findings with answers, deviations, dropped tasks or .agents diff; the implementer gets no F numbers and no first open task (plan_tasks is unused). A decline not accepted is not flagged again. Last reviewed commit, request turns and .agents base are not saved. — done
 - **F16** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Live progress (§2.7, §2.13) is missing: on_line and on_tick are never passed, so there is no output during a turn, no tasks done and no task_done event. The test signature before each turn (§2.14) is missing too. — planned
 - **F17** 2026-12-28 · Claude · `lib/AAPP/Loop/Config.pm` · aapp-loop models (§2.4): a missing model is written as model_low = <id> # MISSING, and the parser reads the comment as part of the id. claude is never asked for its real ids, and the state of each role is not printed. — planned
 - **F18** 2026-12-28 · Claude · `t/loop.t` · Tasks 3.2 to 4.2 are ticked, but most of their named tests do not exist: no test runs main, _run_item or _collect_queue with a mock CLI. The suite is green while the queue, requests, lock, Ctrl-C and landing do not work. Add these tests with each fix. — planned
@@ -480,7 +480,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F12: Multiplex non-blocking stdin writes with stdout/stderr reads in Runner::wait
 - [x] F13: Use JSON::PP->new->decode in validate_verdict and validate_request_answers
 - [x] F14: Call can_land and execute aapp done/issue close when permitted; allow unset integrate/no worktree
-- [ ] F15: Pass first_open, agents_diff, and plan context; re-flag rejected declines; save full item state
+- [x] F15: Pass first_open, agents_diff, and plan context; re-flag rejected declines; save full item state
 - [ ] F16: Pass on_tick for live task_done events and run test_signature before each turn
 - [ ] F17: Emit # MISSING on its own comment line in Config::propose and print role status in cmd_models
 - [ ] F18: Add regression tests for F1, F2, F5, F6, F9, F11, F12, F13, F14, F17, F19
