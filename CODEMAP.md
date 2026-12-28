@@ -9,39 +9,16 @@
 ---
 
 ## 🏗️ 1. Core Modules & Owners
-
-### 🔐 [Module 1: General Code Example] (`src/.../`)
-* **Purpose:** Single source of truth for ...
-* **Callable Contract (Code / API):**
-  * **Entrypoint:** `Service.process(req: RequestPayload) -> Result<ResponseData, ServiceError>`
-  * **Inputs & Context:** Validated payload schema, required injected dependencies.
-  * **Return & Errors:** Resolves `ResponseData` on success; throws `InvalidStateError` or returns `Err(ServiceError)`.
-  * **Side Effects:** Writes to `db_table`, mutates cache key `session:<id>`.
-* **Anti-Wrapper Warning:** What NOT to duplicate or wrap.
-
-### ⚙️ [Module 2: CLI / System Example] (`bin/...` or `scripts/...`)
-* **Purpose:** Single source of truth for ...
-* **Callable Contract (CLI / Script):**
-  * **Invocation:** `tool-cmd [flags] <target>` (stdin: optional JSON/stream payload)
-  * **Outputs:** stdout: formatted result; stderr: structured diagnostics
-  * **Exit Codes:** `0` = success, `1` = runtime failure, `2` = validation / permission denial
-  * **Environment Variables:** `TOOL_CONFIG_PATH` (defaults to `~/.config/tool`)
-  * **Files Touched:** Reads `path/to/input`, writes `path/to/output`
-* **Anti-Wrapper Warning:** Never write ad-hoc shell wrappers around this command.
+No module exists yet. The plan that adds one records its contract here.
 
 ---
 
 ## 🛑 2. Shared Utilities (Look Here First)
-
-### 🛠️ [Utility Name] (`src/utils/...`)
-* **Available Functions / Exports:**
-  * `format_data(val: string) -> string` -> Formats input per canonical spec.
-* **Anti-Wrapper Warning:** Never write inline duplicates of this utility.
+No shared utility exists yet. Check the kit's modules and the Perl core modules before writing one.
 
 ---
 
 ## 🚦 3. Interface Contracts & Architectural Invariants
-* **Error Handling:** Standard error throwing, exit code conventions, or Result monad.
-* **State Management:** How global / local state or configuration is passed.
-* **Boundary Invariants:** Strict layer boundaries (e.g. controllers never call database directly).
-
+* **Error Handling:** Fail closed, bare `eval` blocks; see `.agents/PROJECT.MD` §4.
+* **State Management:** The state of a plan or an issue is the target repository's `.plans`, read through the kit. The loop's own files are local, in `.plans/pickup/scratch/loop/`, and never committed.
+* **Boundary Invariants:** The kit's code is loaded, never copied or changed. The kit's verbs run as `aapp` subprocesses.
