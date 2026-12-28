@@ -442,3 +442,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * **2026-12-28:** Moved here from `aapp-adm` (its plan P-7); `Kit.pm` finds and loads the kit itself.
 * **2026-12-28:** Added the loop's own signing key (§2.14, Question 10, Task 1.3) and the loop's commits in `.agents` (§2.15, Question 11, Task 3.5).
 * **2026-12-28:** Added `passphrase_cmd`: the signing key's passphrase comes from any command (§2.14, Question 10).
+
+## 🔍 7. Implementation Review
+- **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — open
+
