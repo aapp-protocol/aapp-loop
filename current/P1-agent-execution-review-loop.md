@@ -456,7 +456,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F10** 2026-12-28 · Claude · `libexec/gpg-sign` · Signing with openpgp and passphrase_cmd always fails: the pipe is close-on-exec, gpg says passphrase-fd is invalid: Bad file descriptor. The child also gets /dev/null as STDIN, where git sends the data to sign. No test covers openpgp. — done
 - **F11** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Antigravity.pm` · The whole prompt is one argument (-p=<prompt>); Linux limits one argument to 128 KB, so a 200000 byte prompt ends with exit 127. A reviewer prompt holding a real diff can exceed it. — done
 - **F12** 2026-12-28 · Claude · `lib/AAPP/Loop/Runner.pm` · start writes all of stdin before any output is read: a CLI that prints more than a pipe holds before it has read its input deadlocks the loop. Proved with 500 KB to cat. — done
-- **F13** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · validate_verdict and validate_request_answers call decode_json, which expects bytes, on text already decoded: an answer with a character above U+00FF (a dash, an arrow) dies with Wide character and uses up a try. Use JSON::PP->new->decode, as parse_event does. — planned
+- **F13** 2026-12-28 · Claude · `lib/AAPP/Loop/Item.pm` · validate_verdict and validate_request_answers call decode_json, which expects bytes, on text already decoded: an answer with a character above U+00FF (a dash, an arrow) dies with Wide character and uses up a try. Use JSON::PP->new->decode, as parse_event does. — done
 - **F14** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Landing (§2.12) is missing: can_land is never called, so nothing runs aapp done or aapp issue close; every item ends implemented or ready-to-close. can_land also takes an unset aapp.integrate as manual and refuses a plan without a worktree, neither of which §2.12 says. — planned
 - **F15** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Round 2 and retaken items lack their context: the reviewer gets no earlier findings with answers, deviations, dropped tasks or .agents diff; the implementer gets no F numbers and no first open task (plan_tasks is unused). A decline not accepted is not flagged again. Last reviewed commit, request turns and .agents base are not saved. — planned
 - **F16** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Live progress (§2.7, §2.13) is missing: on_line and on_tick are never passed, so there is no output during a turn, no tasks done and no task_done event. The test signature before each turn (§2.14) is missing too. — planned
@@ -478,7 +478,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F10: Clear FD_CLOEXEC on gpg passphrase pipe and keep STDIN intact for git commit data
 - [x] F11: Pass agy prompt on stdin via --input-format text instead of -p=<prompt> argv
 - [x] F12: Multiplex non-blocking stdin writes with stdout/stderr reads in Runner::wait
-- [ ] F13: Use JSON::PP->new->decode in validate_verdict and validate_request_answers
+- [x] F13: Use JSON::PP->new->decode in validate_verdict and validate_request_answers
 - [ ] F14: Call can_land and execute aapp done/issue close when permitted; allow unset integrate/no worktree
 - [ ] F15: Pass first_open, agents_diff, and plan context; re-flag rejected declines; save full item state
 - [ ] F16: Pass on_tick for live task_done events and run test_signature before each turn
