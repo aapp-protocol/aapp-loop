@@ -462,7 +462,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F16** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · Live progress (§2.7, §2.13) is missing: on_line and on_tick are never passed, so there is no output during a turn, no tasks done and no task_done event. The test signature before each turn (§2.14) is missing too. — done
 - **F17** 2026-12-28 · Claude · `lib/AAPP/Loop/Config.pm` · aapp-loop models (§2.4): a missing model is written as model_low = <id> # MISSING, and the parser reads the comment as part of the id. claude is never asked for its real ids, and the state of each role is not printed. — done
 - **F18** 2026-12-28 · Claude · `t/loop.t` · Tasks 3.2 to 4.2 are ticked, but most of their named tests do not exist: no test runs main, _run_item or _collect_queue with a mock CLI. The suite is green while the queue, requests, lock, Ctrl-C and landing do not work. Add these tests with each fix. — done
-- **F19** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Claude.pm` · parse_result looks for five_hour and seven_day directly in rate_limit_info, with resets_at; the real claude puts them in rate_limit_info.unifiedWindows, with resetsAt. The quota of a real turn is therefore undef (checked on the output of a trial turn). The test uses an invented event; use a recorded one. — planned
+- **F19** 2026-12-28 · Claude · `lib/AAPP/Loop/Vendor/Claude.pm` · parse_result looks for five_hour and seven_day directly in rate_limit_info, with resets_at; the real claude puts them in rate_limit_info.unifiedWindows, with resetsAt. The quota of a real turn is therefore undef (checked on the output of a trial turn). The test uses an invented event; use a recorded one. — done
 - **F20** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · An uncommitted change in .agents that is not a Target File is not named in the summary (§2.15) unless the turn ends with AGENTS READY. In a trial the implementer edited CODEMAP.md outside its Target Files: it stayed uncommitted and the run said nothing. Once the start check of §2.15 exists, it would skip every later plan that lists the file. — planned
 
 ## 🧩 8. Review Fixes
@@ -484,6 +484,6 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - [x] F16: Pass on_tick for live task_done events and run test_signature before each turn
 - [x] F17: Emit # MISSING on its own comment line in Config::propose and print role status in cmd_models
 - [x] F18: Add regression tests for F1, F2, F5, F6, F9, F11, F12, F13, F14, F17, F19
-- [ ] F19: Parse rate_limit_info.unifiedWindows.{five_hour,seven_day} and resetsAt in Claude::parse_result
+- [x] F19: Parse rate_limit_info.unifiedWindows.{five_hour,seven_day} and resetsAt in Claude::parse_result
 - [ ] F20: Always include unrelated dirty .agents files in summary via _finish_summary
 
