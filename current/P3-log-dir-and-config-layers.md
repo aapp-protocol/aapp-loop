@@ -48,16 +48,19 @@ After P-1 and P-2 landed, two operational gaps remain:
   - Missing central or per-repo files are skipped; fail closed if no layer file exists (or if an explicit CLI path is missing/unreadable).
   - Every **present** file is validated for ownership/mode (central and per-repo), INI syntax, unknown sections/keys, and forbidden `commands.allow` prefixes (`aapp amend approve|refuse|decision`) before merging.
   - Per-repo and CLI files may be partial (overriding only specific sections/keys). Keys merge in order `central` → `per-repo` → `cli`, tracking each key's origin file and the ordered `sources` list (mirroring `AAPP::Config`'s precedence/origin pattern; `AAPP::Config::load()` itself cannot be reused because it enforces `main.conf`'s `aapp.*` allowlist).
-  - For repeatable `[commands].allow`, a higher layer setting any `allow =` lines **replaces** the list so per-repo configs can restrict global defaults.
+  - For repeatable `[commands]` entries:
+    - `allow =` in a higher layer **replaces** the lower layer's list so per-repo configs can restrict global defaults.
+    - `allow_extra =` in a higher layer **appends** to the lower layer's list so per-repo configs can add repo-specific test/build commands without re-listing central's `aapp`/`git` baseline. Both `allow` and `allow_extra` are validated for non-empty values and forbidden prefixes at every layer.
   - Required sections/keys and cross-key invariants (`roles` vs `vendor.*`, reviewer/implementer tier ordering, `[signing]` completeness, `[logs].dir` non-empty) are validated on the merged config.
-  - `Config::load` signature updated cleanly to `load($explicit_path, repo => $repo_root, explicit => 0|1)` (returning `sources` and `origin` on `$cfg`); `Config::propose()` preserves `[logs]` if configured.
+  - `Config::load` signature updated cleanly to `load($explicit_path, repo => $repo_root, explicit => 0|1)` (returning `sources` and `origin` on `$cfg`).
+  - **Starter template:** Add `templates/loop/loop.conf.example` (valid INI matching the live-trial-proven starter config, with `# passphrase_cmd = ...` commented out so it parses cleanly). `Config::propose()` loads this template when no existing config is present (instead of hardcoding starter defaults in Perl) and preserves `[logs]` when updating an existing config.
 
 ### D. Test Isolation, Test Inventory & Docs
 - Add `t/lib/AAPP/Loop/TestEnv.pm`: a small host-boundary isolation guard (`AAPP::Loop::TestEnv->new()`) pointing `AAPP_SYS_CONF_DIR`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, and `HOME` into a throwaway `tempdir(CLEANUP => 1)` and restoring `%ENV` on scope exit.
 - Update `scripts/live-trial` so `do_setup()` writes `[logs]\ndir = <trial-dir>/logs` into the trial `loop.conf` and `do_run()` reads `<trial-dir>/logs/<repo-id>/events.jsonl` (so `do_clean()` removes all trial logs cleanly).
 - **Test inventory:**
   - `t/lib/AAPP/Loop/TestEnv.pm` (new, Task 3.1): host-boundary env isolation guard.
-  - `t/loop_config.t` (altered, Task 3.1): add `Kit::repo_id` tests, 3-tier merge/origin tests, partial override tests, `[commands].allow` replacement and per-layer forbidden-allow rejection, `[logs].dir` validation; isolate host env with `TestEnv`.
+  - `t/loop_config.t` (altered, Task 3.1): add `Kit::repo_id` tests, 3-tier merge/origin tests, partial override tests, `[commands].allow` replacement and `allow_extra` appending, per-layer forbidden-allow rejection, `[logs].dir` validation, and a sync test asserting the `README.md` `ini` example matches `templates/loop/loop.conf.example` verbatim and passes `Config::load`; isolate host env with `TestEnv`.
   - `t/loop.t` (altered, Task 3.1): update `State->new` tests for `<log-root>/<repo-id>/`, `state/<item-id>.json`, `<repo-id>` uniqueness, fail-closed when neither `XDG_STATE_HOME` nor `HOME` is set, and multi-source summary formatting; isolate host env with `TestEnv`.
   - `t/live_trial.t` (altered, Task 3.1): verify `do_setup()` writes `[logs].dir` under `<trial-dir>/logs` and `do_clean()` leaves no logs behind; isolate host env with `TestEnv`.
   - `t/loop_runner.t`, `t/loop_signing.t`, `t/loop_vendor.t` (unchanged, verified by `prove -lr t/`).
@@ -73,7 +76,7 @@ After P-1 and P-2 landed, two operational gaps remain:
 
 ### Phase 1: Repo ID & Config Layers
 - [ ] Task 1.1: Add `repo_id($repo_root)` to `lib/AAPP/Loop/Kit.pm` using core `Digest::SHA`.
-- [ ] Task 1.2: Implement 3-tier config resolution (`central` → `per-repo` → `cli`), per-layer security validation, origin/source tracking, and `[logs].dir` validation (plus `[logs]` preservation in `propose()`) in `lib/AAPP/Loop/Config.pm`.
+- [ ] Task 1.2: Add `templates/loop/loop.conf.example` and implement 3-tier config resolution (`central` → `per-repo` → `cli`), `[commands]` `allow`/`allow_extra` merge semantics, per-layer security validation, origin/source tracking, `[logs].dir` validation, and template-backed `propose()` (preserving `[logs]`) in `lib/AAPP/Loop/Config.pm`.
 
 ### Phase 2: External Log Home & CLI Wiring
 - [ ] Task 2.1: Update `lib/AAPP/Loop/State.pm` to resolve `<log-root>/<repo-id>/` (root UID 0, XDG/HOME, or `[logs].dir`), store `events.jsonl`, `turns/*.log`, and `state/<item-id>.json`, fail closed when unprivileged without `XDG_STATE_HOME`/`HOME`, and format multi-source config lines in `format_summary`.
@@ -90,12 +93,13 @@ After P-1 and P-2 landed, two operational gaps remain:
 
 ### 📂 Target Files (Modifications & Additions)
 - [ ] `lib/AAPP/Loop/Kit.pm` -> Single-owner `repo_id($repo_root)` slug generator.
-- [ ] `lib/AAPP/Loop/Config.pm` -> 3-tier config lookup/merge, origin tracking, `[logs].dir` validation, and `propose()` `[logs]` preservation.
+- [ ] `lib/AAPP/Loop/Config.pm` -> 3-tier config lookup/merge, `allow_extra`, origin tracking, `[logs].dir` validation, and template-backed `propose()`.
+- [ ] `templates/loop/loop.conf.example` -> Starter `loop.conf` template used by `aapp-loop models` and kept in sync with `README.md`.
 - [ ] `lib/AAPP/Loop/State.pm` -> External default/configured `<log-root>/<repo-id>/` layout (`state/<item-id>.json`) and multi-source summary formatting.
 - [ ] `lib/AAPP/Loop.pm` -> Wire 3-tier `Config` and external `State`, report config sources, update `cmd_models` output path and `<repo-id>` hint.
 - [ ] `scripts/live-trial` -> Configure `[logs].dir` inside trial dir and read resolved `events.jsonl`.
 - [ ] `t/lib/AAPP/Loop/TestEnv.pm` -> Host-boundary test environment isolation guard.
-- [ ] `t/loop_config.t` -> Tests for `repo_id`, 3-tier config lookup/merge, forbidden-allow per layer, and `[logs].dir`.
+- [ ] `t/loop_config.t` -> Tests for `repo_id`, 3-tier config lookup/merge, `allow`/`allow_extra`, forbidden-allow per layer, `[logs].dir`, and `README.md` vs `templates/loop/loop.conf.example` sync.
 - [ ] `t/loop.t` -> Tests for external log dir placement, `state/<item-id>.json`, `<repo-id>` uniqueness, fail-closed env, and summary sources.
 - [ ] `t/live_trial.t` -> Tests for `[logs].dir` in generated trial config and isolated env.
 - [ ] `README.md` -> Document 3-tier config files, `<repo-id>`, `models` output, and external log directory defaults.
@@ -123,3 +127,4 @@ After P-1 and P-2 landed, two operational gaps remain:
 * **2026-12-29:** Resolved Questions 1 & 3: both central and per-repo configs live under `<sys_conf_dir>` (`<sys_conf_dir>/loop.conf` and `<sys_conf_dir>/loop/<repo-id>/loop.conf`), root-owned and out of agents' reach; only explicit `config <path>` skips the ownership check.
 * **2026-12-29:** Resolved Questions 2 & 4: key-by-key merge (`central` → `per-repo` → `cli`, `[commands].allow` replaced when set by a higher layer), and all loop runtime files (`events.jsonl`, `turns/*.log`, `state/<item-id>.json`) live under `<log-root>/<repo-id>/`.
 * **2026-12-29:** Carried design-review decisions into blueprint: single-owner `AAPP::Loop::Kit::repo_id`, uniform `[logs].dir/<repo-id>/` resolution, deferred log rotation, `cmd_models` external output, 3-tier missing/partial-layer merge rules, `scripts/live-trial` `[logs].dir` setup, `t/lib/AAPP/Loop/TestEnv.pm` host-boundary isolation, and `.agents/CODEMAP.md` / `t/live_trial.t` targets.
+* **2026-12-29:** Added `[commands]` `allow_extra =` append semantics, `templates/loop/loop.conf.example` starter template for `aapp-loop models`, and `README.md` sync test in `t/loop_config.t`.
