@@ -11,3 +11,4 @@ Append-only master ledger of verified, shipped, and archived architecture bluepr
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-29 | `P-1` | [`P1-agent-execution-review-loop.md`](P1-agent-execution-review-loop.md) | none | `247d9bf` | Agent Execution And Review Loop |
 | 2026-12-29 | `P-2` | [`P2-live-trial-script.md`](P2-live-trial-script.md) | none | `b8e024c` | Live Trial Script |
+| 2026-12-29 | `P-3` | [`P3-log-dir-and-config-layers.md`](P3-log-dir-and-config-layers.md) | none | `ff5122a` | Log Dir And Config Layers |
