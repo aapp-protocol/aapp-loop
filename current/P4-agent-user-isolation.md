@@ -31,7 +31,7 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 ### A. Optional `[isolation]` Config Section (`AAPP::Loop::Config`)
 - `agent_user = <username>` — optional OS user to run vendor CLI turns under. When unset, existing single-user behavior remains for local dev/trials.
 - `agent_group = <group>` — optional group shared between `aapp-loop` and `agent_user` for the socket and worktree.
-- `max_signs_per_turn = <n>` — optional cap on signing requests accepted per turn (default e.g. `20`; see Question 2).
+- `max_signs_per_turn = <n>` — optional explicit cap on signing requests accepted per turn. When unset, defaults to `max(20, open_tasks * 3 + 4)` for plans (covering code + plan commit per task plus wiggle room) and `20` for issues. Max payload size: `64 KiB`.
 - Reject `agent_user = root` or UID `0` (fail closed).
 
 ### B. Narrow Local Signing Socket (`AAPP::Loop::SignProxy` + `libexec/sign-client`)
@@ -106,10 +106,12 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
   - Option A: `sudo -n -u <agent_user>` (works when `aapp-loop` runs as unprivileged `aapp-loop` user with a narrow `/etc/sudoers.d/aapp-loop` rule).
   - Option B: Core Perl UID/GID drop (`POSIX::setgid` / `POSIX::setuid`) when `aapp-loop` starts as root and drops privileges.
   - Option C: Support `sudo -n -u` by default (never requiring `aapp-loop` itself to run as root).
-* [ ] **Question 2:** What default cap fits `max_signs_per_turn`? (e.g. `20` signing calls per turn, max payload `64 KiB`.)
+* [x] **Question 2:** What default cap fits `max_signs_per_turn`? (e.g. `20` signing calls per turn, max payload `64 KiB`.) — **Decision:** Keep `64 KiB` max payload; default `max_signs_per_turn` to `max(20, open_tasks * 3 + 4)` for plans (`20` for issues) unless explicitly overridden in `[isolation]`.
 * [x] **Question 3:** Should **reviewer / request turns** also run through `SignProxy`, or only **implementer turns** (since reviewers only read/report JSON and never commit)? — **Decision:** Only **implementer turns** get `SignProxy`. Reviewer and request turns run with no signing socket; `aapp-loop` itself commits and signs `aapp review flag` and `aapp amend approve|refuse` in `.plans`.
 
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Digested from `pickup.md` ("Dedicated OS user and agent isolation") using pure Unix two-user split and a narrow local `IO::Socket::UNIX` signing helper.
 * **2026-12-29:** Resolved Question 3: `SignProxy` is exposed only to implementer turns; reviewer and request turns run with no signing socket, while `aapp-loop` signs `.plans` commits (`review flag`, `amend approve|refuse`) directly.
+* **2026-12-29:** Resolved Question 2: keep `64 KiB` max payload; when `max_signs_per_turn` is unset, scale with plan task count (`max(20, open_tasks * 3 + 4)` for plans, `20` for issues).
