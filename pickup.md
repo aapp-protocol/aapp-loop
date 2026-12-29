@@ -9,6 +9,5 @@
 <!-- AAPP-PROTOCOL:END -->
 
 ## 🆕 New Ideas / Prompt Inputs
-- [ ] 2026-12-29 : Dedicated OS user and agent isolation :  : Run agents as a separate unprivileged user so signing keys, askpass helpers, and loop state/config cannot be read or modified by agents.
 - [ ] 2026-12-29 : Installer and packaging script :  : Add an install script or Makefile target to place aapp-loop on PATH, install /etc/aapp/loop.conf root-owned (0644), and create /var/log/aapp-loop/.
 - [ ] 2026-12-29 : Log rotation and retention :  : Rotate and prune events.jsonl and turns/*.log under <log-root>/<repo-id>/ while keeping state/<item-id>.json untouched for open resume cursors.
