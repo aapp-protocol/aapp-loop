@@ -490,6 +490,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F41** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · Taking up again: feedback is saved only when a request turn is interrupted, not at the other six save_item calls, so an interrupted round 2 of an issue loses its findings. _resolve_base_commit calls base on whatever plan_read returns: for a plan it cannot read that is an error text, and the loop dies instead of refusing the item. — open
 - **F42** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · CAN WAIT. claude: its models are not checked at pre-flight, aapp-loop models does not ask for them, and its quota is unknown before the first turn (§2.4 to §2.6). Do it, or log it as a deviation. — open
 - **F43** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · CAN WAIT. Progress: only the request turn prints a sign of life every 10 s; implementer and reviewer turns stay silent until a task is ticked. task_done gives a running number, not the task id n.m (§2.13). — open
+- **F44** 2026-12-29 · Claude · `t/loop.t` · BLOCKS. There is still no test that runs _run_item or main; F18 and F34 asked for it. Add one with a fake claude that saves its prompts: a plan with a finding in round 1 and clean in round 2, an issue, an unnamed Implemented plan, and all with an issue left open. It shows the first three findings of this round. — open
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
