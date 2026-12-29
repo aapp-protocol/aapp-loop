@@ -6,7 +6,7 @@
 * **Changelog:** Added: Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** 🏁 Implemented
+* **Status:** ⚡ In Development
 * **Base:** `ff5122a` (develop)
 * **Worktree:** .workspace/P4 (plan/P4-agent-user-isolation)
 * **Commits:** `6e007db`
@@ -142,3 +142,7 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 * **2026-12-29:** Resolved Question 2: keep `64 KiB` max payload; when `max_signs_per_turn` is unset, scale with plan task count (`max(20, open_tasks * 3 + 4)` for plans, `20` for issues).
 * **2026-12-29:** Resolved Question 1: use `sudo -n -u <agent_user>` with unprivileged `aapp-loop` user (user/group/sudoers creation handled by the installer pickup item).
 * **2026-12-29:** Incorporated design review findings: `sudo -n -H -u ... -- /usr/bin/env` env allowlist and `Runner::stop()` `sudo kill` fallback (`!use_pty`); preflight/quota/`models` routing as `agent_user`; SSH (`<file>.sig` + placeholder `user.signingkey`) and OpenPGP (`--status-fd` + `SIG_CREATED`) CLI contracts; forked `SignProxy` listener child and `$SIG{TERM}` cleanup; group-readable `antigravity` settings dir; `safe.directory` and shared-group repo permissions; `_run_request_turn()` env split; expanded `§4` Target Files and Test Inventory.
+
+## 🔍 7. Implementation Review
+- **F1** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/Runner.pm` · build_isolated_cmd omits AAPP_LIB from the env allowlist (breaking .githooks/blast-radius-guard and aapp-pre-commit under agent_user); stop() clobbers $! between its two kill() calls before checking EPERM, invokes bare 'kill' instead of '/bin/kill' (mismatching sudoers), and omits '--' before negative PGID -$pid so /bin/kill silently does not signal the process group — open
+
