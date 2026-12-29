@@ -488,6 +488,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 - **F39** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · BLOCKS. An issue left open ends the whole run, not only the issues: aapp-loop all never reaches the plans when the first issue ends ready-to-close, the normal end under hitl (proved with a mock run). Skip the other issues, go on with the plans, and list what was not started. An open fix of someone else must still skip the issues at once (§2.6). — open
 - **F40** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · BLOCKS. _load_issue_info reads notes_count and files; aapp issue list json gives notes (a number) and location (text). The files never reach the prompt, send_notes = true never sends a note, and the summary never says that notes exist. — open
 - **F41** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · Taking up again: feedback is saved only when a request turn is interrupted, not at the other six save_item calls, so an interrupted round 2 of an issue loses its findings. _resolve_base_commit calls base on whatever plan_read returns: for a plan it cannot read that is an error text, and the loop dies instead of refusing the item. — open
+- **F42** 2026-12-29 · Claude · `lib/AAPP/Loop.pm` · CAN WAIT. claude: its models are not checked at pre-flight, aapp-loop models does not ask for them, and its quota is unknown before the first turn (§2.4 to §2.6). Do it, or log it as a deviation. — open
 
 ## 🧩 8. Review Fixes
 - [x] F1: Read blockers, levels[].issues, levels[].plans; fail closed; issues first for all
