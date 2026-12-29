@@ -9,4 +9,4 @@
 <!-- AAPP-PROTOCOL:END -->
 
 ## 🆕 New Ideas / Prompt Inputs
-- [ ] 2026-12-29 : Log rotation and retention :  : Rotate and prune events.jsonl and turns/*.log under <log-root>/<repo-id>/ while keeping state/<item-id>.json untouched for open resume cursors.
+- [ ] 2026-12-29 : Log rotation, retention, and central index log : log-rotation-and-central-log.md : Rotate and prune events.jsonl and turns/*.log under <log-root>/<repo-id>/ (keeping state/*.json untouched), plus optional central aapp-loop.log recording run start/end and session subdirs.
