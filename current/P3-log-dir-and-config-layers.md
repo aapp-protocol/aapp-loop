@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Move runtime logs outside the repo and support 3-tier loop.conf lookup
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `b8e024c` (develop)
 * **Worktree:** .workspace/P3 (plan/P3-log-dir-and-config-layers)
 * **Commits:** `5217bc6`
@@ -91,17 +91,17 @@ After P-1 and P-2 landed, two operational gaps remain:
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Repo ID & Config Layers
-- [ ] Task 1.1: Add `repo_id($repo_root)` to `lib/AAPP/Loop/Kit.pm` using core `Digest::SHA`.
-- [ ] Task 1.2: Add `templates/loop/loop.conf.example` and implement 3-tier config resolution (`central` → `per-repo` → `cli`), `[commands]` `allow`/`allow_extra` merge semantics, per-layer security validation, origin/source tracking, `[logs].dir` validation, and template-backed `propose()` (preserving `[logs]`) in `lib/AAPP/Loop/Config.pm`.
+- [x] Task 1.1: Add `repo_id($repo_root)` to `lib/AAPP/Loop/Kit.pm` using core `Digest::SHA`.
+- [x] Task 1.2: Add `templates/loop/loop.conf.example` and implement 3-tier config resolution (`central` → `per-repo` → `cli`), `[commands]` `allow`/`allow_extra` merge semantics, per-layer security validation, origin/source tracking, `[logs].dir` validation, and template-backed `propose()` (preserving `[logs]`) in `lib/AAPP/Loop/Config.pm`.
 
 ### Phase 2: External Log Home & CLI Wiring
-- [ ] Task 2.1: Update `lib/AAPP/Loop/State.pm` to resolve `<log-root>/<repo-id>/` (root UID 0, XDG/HOME, or `[logs].dir`), store `events.jsonl`, `turns/*.log`, and `state/<item-id>.json`, fail closed when unprivileged without `XDG_STATE_HOME`/`HOME`, and format multi-source config lines in `format_summary`.
-- [ ] Task 2.2: Wire 3-tier config loading, external `State` initialization, config-source reporting, and `cmd_models` external output + `<repo-id>` / per-repo config path printing in `lib/AAPP/Loop.pm`.
-- [ ] Task 2.3: Update `scripts/live-trial` so `do_setup()` configures `[logs] dir = <trial-dir>/logs` and `do_run()` reads `<trial-dir>/logs/<repo-id>/events.jsonl`.
+- [x] Task 2.1: Update `lib/AAPP/Loop/State.pm` to resolve `<log-root>/<repo-id>/` (root UID 0, XDG/HOME, or `[logs].dir`), store `events.jsonl`, `turns/*.log`, and `state/<item-id>.json`, fail closed when unprivileged without `XDG_STATE_HOME`/`HOME`, and format multi-source config lines in `format_summary`.
+- [x] Task 2.2: Wire 3-tier config loading, external `State` initialization, config-source reporting, and `cmd_models` external output + `<repo-id>` / per-repo config path printing in `lib/AAPP/Loop.pm`.
+- [x] Task 2.3: Update `scripts/live-trial` so `do_setup()` configures `[logs] dir = <trial-dir>/logs` and `do_run()` reads `<trial-dir>/logs/<repo-id>/events.jsonl`.
 
 ### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Add `t/lib/AAPP/Loop/TestEnv.pm` and update `t/loop_config.t`, `t/loop.t`, and `t/live_trial.t` per the test inventory; run `prove -lr t/`.
-- [ ] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` documenting `<repo-id>`, 3-tier config lookup, `models` output, and external log layout.
+- [x] Task 3.1: Add `t/lib/AAPP/Loop/TestEnv.pm` and update `t/loop_config.t`, `t/loop.t`, and `t/live_trial.t` per the test inventory; run `prove -lr t/`.
+- [x] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` documenting `<repo-id>`, 3-tier config lookup, `models` output, and external log layout.
 
 ---
 
