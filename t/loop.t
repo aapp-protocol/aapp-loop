@@ -666,4 +666,27 @@ subtest 'External log layout, fail-closed env, and multi-source summary (P-3)' =
     }
 };
 
+subtest 'Isolation settings file mode and cleanup (P-4)' => sub {
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $vc   = AAPP::Loop::Vendor::get('antigravity');
+    my $cfg  = {
+        isolation => { agent_user => 'aapp-agent' },
+        commands  => { allow => ['git status'] },
+        roles     => { implementer => { vendor => 'antigravity', model => 'm1' } },
+        vendors   => { antigravity => { cmd => 'agy' } },
+    };
+    my $sfile;
+    my $cmd = AAPP::Loop::_build_vendor_cmd( $vc, $cfg, 'implementer', $tmp, \$sfile, undef, ['git status'] );
+    ok( defined $sfile && -f $sfile, 'isolated settings file created' );
+    my ($sdir) = $sfile =~ m{^(.*)/settings\.json\z};
+    ok( defined $sdir && -d $sdir, 'isolated settings file lives in dedicated temp dir' );
+    my @dst = stat($sdir);
+    my @fst = stat($sfile);
+    is( $dst[2] & 0777, 0750, 'settings dir mode is 0750 (group traversable)' );
+    is( $fst[2] & 0777, 0640, 'settings file mode is 0640 (group readable)' );
+    ok( ref $cmd eq 'ARRAY' && @$cmd, 'build_cmd returns command list' );
+    AAPP::Loop::_cleanup_settings($sfile);
+    ok( !-e $sfile && !-d $sdir, '_cleanup_settings removes both file and temp dir' );
+};
+
 done_testing();

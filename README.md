@@ -85,12 +85,15 @@ min_quota_issue   = 15
 allow = aapp commit
 allow = aapp plan commit
 allow = aapp plan status
+allow = aapp status
 allow = aapp help
 allow = aapp review fix
+allow = aapp review check
 allow = aapp amend request
 allow = aapp amend status
 allow = aapp amend deviation
 allow = aapp amend withdraw
+allow = aapp group spec
 allow = aapp issue log
 allow = aapp issue hotfix
 allow = git add
@@ -102,6 +105,12 @@ allow = prove
 
 [issues]
 send_notes = false
+
+# Optional two-user isolation (requires sudoers rule for `agent_user`).
+# [isolation]
+# agent_user         = aapp-agent
+# agent_group        = aapp-loop
+# max_signs_per_turn = 20
 
 [vendor.antigravity]
 cmd        = agy
@@ -139,7 +148,21 @@ When `commit.gpgsign` is enabled in the target repository, `[signing]` is requir
 
 - `format = ssh` with a private key outside the repository (mode `0600`), or `format = openpgp` with a key id.
 - Optional `passphrase_cmd`: any command printing the passphrase on its first line, invoked without a shell. Without it, signing runs non-interactively and fails at once if a passphrase is needed.
-- Agents run as the same OS user: anything the loop can read or call to sign, they could too.
+- Agents run as the same OS user unless `[isolation]` is configured.
+
+## Two-User Isolation (`[isolation]`)
+
+To keep signing keys, `passphrase_cmd`, and `state/<item-id>.json` out of the agents' reach without containers or extra packages:
+
+1. Run `aapp-loop` as its own unprivileged user (`aapp-loop`), and vendor CLIs as a separate unprivileged user (`aapp-agent`) with its own minimal `$HOME` holding only `agy`/`claude` login tokens.
+2. Share a group (`agent_group`, e.g. `aapp-loop`) on the repository and worktrees with `core.sharedRepository = group`, setgid directories, and group-writable umask (`0002` or `0007`).
+3. Configure a narrow `/etc/sudoers.d/aapp-loop` rule with `Defaults:aapp-loop !use_pty` allowing `aapp-loop` to run `/usr/bin/env` and `/bin/kill` as `aapp-agent` (no `sudo -E`).
+4. Add `[isolation]` to `/etc/aapp/loop.conf`:
+   - `agent_user` (required when `[isolation]` is present; `root`/UID 0 refused).
+   - `agent_group` (optional shared group for socket and settings dirs).
+   - `max_signs_per_turn` (optional override; defaults to `max(20, open_tasks * 3 + 4)` for plans, `20` for issues; max payload `64 KiB`).
+5. **Signing proxy:** only implementer turns receive `AAPP_LOOP_SIGN_SOCK` and `libexec/sign-client` (`user.signingkey = aapp-loop-sign-proxy`, `safe.directory = *`). Reviewer and request turns run with no signing socket; `aapp-loop` itself signs `.plans` commits (`review flag`, `amend approve|refuse`).
+6. **Readability requirement:** `aapp-kit/lib` and the vendor binaries (`agy`, `claude`) must be readable/executable by `agent_user`.
 
 ## Logs & Tracing
 

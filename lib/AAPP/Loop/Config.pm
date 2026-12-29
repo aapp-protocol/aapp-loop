@@ -22,6 +22,7 @@ my %SECTION_KEYS = (
     commands             => { allow => 1, allow_extra => 1 },
     issues               => { send_notes => 1 },
     logs                 => { dir => 1 },
+    isolation            => { agent_user => 1, agent_group => 1, max_signs_per_turn => 1 },
     signing              => { format => 1, key => 1, passphrase_cmd => 1 },
     'vendor.antigravity' => { cmd => 1, model_low => 1, model_high => 1 },
     'vendor.claude'      => { cmd => 1, model_low => 1, effort_low => 1, model_high => 1, effort_high => 1 },
@@ -318,6 +319,41 @@ sub _validate
         $logs = { dir => $dir };
     }
 
+    my $isolation = {};
+    if ( exists $raw->{isolation} ) {
+        my $user = $raw->{isolation}{agent_user} // '';
+        if ( $user eq '' ) {
+            return ( 0, undef, "config file '$path': 'isolation.agent_user' is required when [isolation] is present" );
+        }
+        if ( $user !~ /\A[A-Za-z_][A-Za-z0-9_.-]*\$?\z/ ) {
+            return ( 0, undef, "config file '$path': invalid 'isolation.agent_user' value '$user'" );
+        }
+        if ( $user eq 'root' ) {
+            return ( 0, undef, "config file '$path': 'isolation.agent_user' must not be root" );
+        }
+        my @pw = getpwnam($user);
+        if ( @pw && $pw[2] == 0 ) {
+            return ( 0, undef, "config file '$path': 'isolation.agent_user' '$user' must not resolve to UID 0" );
+        }
+        my $grp = $raw->{isolation}{agent_group};
+        if ( defined $grp && $grp ne '' && $grp !~ /\A[A-Za-z_][A-Za-z0-9_.-]*\$?\z/ ) {
+            return ( 0, undef, "config file '$path': invalid 'isolation.agent_group' value '$grp'" );
+        }
+        my $ms_raw = $raw->{isolation}{max_signs_per_turn};
+        my $ms;
+        if ( defined $ms_raw && $ms_raw ne '' ) {
+            if ( $ms_raw !~ /\A[1-9]\d*\z/ ) {
+                return ( 0, undef, "config file '$path': 'isolation.max_signs_per_turn' must be a positive integer" );
+            }
+            $ms = 0 + $ms_raw;
+        }
+        $isolation = {
+            agent_user => $user,
+            ( defined $grp && $grp ne '' ? ( agent_group        => $grp ) : () ),
+            ( defined $ms                ? ( max_signs_per_turn => $ms )  : () ),
+        };
+    }
+
     my $signing = {};
     if ( exists $raw->{signing} ) {
         my $fmt = $raw->{signing}{format} // '';
@@ -346,8 +382,9 @@ sub _validate
         limits   => \%limits,
         commands => { allow => [ @{ $raw->{commands}{allow} } ] },
         issues   => { send_notes => $send_notes },
-        logs     => $logs,
-        signing  => $signing,
+        logs      => $logs,
+        isolation => $isolation,
+        signing   => $signing,
         vendors  => {
             antigravity => { %{ $raw->{'vendor.antigravity'} } },
             claude      => { %{ $raw->{'vendor.claude'} } },
@@ -459,6 +496,14 @@ sub propose
         $logs_block = "\n[logs]\ndir = $cfg->{logs}{dir}\n";
     }
 
+    my $isolation_block = '';
+    if ( $cfg->{isolation} && defined $cfg->{isolation}{agent_user} && $cfg->{isolation}{agent_user} ne '' ) {
+        my $iso = $cfg->{isolation};
+        $isolation_block = "\n[isolation]\nagent_user = $iso->{agent_user}\n";
+        $isolation_block .= "agent_group = $iso->{agent_group}\n" if defined $iso->{agent_group} && $iso->{agent_group} ne '';
+        $isolation_block .= "max_signs_per_turn = $iso->{max_signs_per_turn}\n" if defined $iso->{max_signs_per_turn};
+    }
+
     my $signing_block = '';
     if ( $cfg->{signing} && $cfg->{signing}{format} ) {
         my $s = $cfg->{signing};
@@ -485,7 +530,7 @@ $allow_lines
 
 [issues]
 send_notes = $sn
-$logs_block$signing_block
+$logs_block$isolation_block$signing_block
 [vendor.antigravity]
 $agy_comments
 cmd        = $agy_cmd

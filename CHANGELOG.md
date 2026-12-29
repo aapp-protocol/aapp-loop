@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper (`P-4`)
 - Add reusable live-trial setup and cleanup helper script (`P-2`)
 - `aapp-loop`, which works through frozen plans and queued issues unattended: an implementer agent, then an implementation review by a second agent, at most two rounds each (`P-1`)
 - Initial project architecture and foundation.

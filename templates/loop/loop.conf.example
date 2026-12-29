@@ -22,12 +22,15 @@ min_quota_issue   = 15
 allow = aapp commit
 allow = aapp plan commit
 allow = aapp plan status
+allow = aapp status
 allow = aapp help
 allow = aapp review fix
+allow = aapp review check
 allow = aapp amend request
 allow = aapp amend status
 allow = aapp amend deviation
 allow = aapp amend withdraw
+allow = aapp group spec
 allow = aapp issue log
 allow = aapp issue hotfix
 allow = git add
@@ -39,6 +42,12 @@ allow = prove
 
 [issues]
 send_notes = false
+
+# Optional two-user isolation (requires sudoers rule for `agent_user`).
+# [isolation]
+# agent_user         = aapp-agent
+# agent_group        = aapp-loop
+# max_signs_per_turn = 20
 
 [vendor.antigravity]
 cmd        = agy

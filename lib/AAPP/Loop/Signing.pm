@@ -123,4 +123,58 @@ sub test_signature
     return ( 1, undef );
 }
 
+# Usage     : my $env = AAPP::Loop::Signing::isolated_env()
+# Purpose   : Builds a stripped, non-signing env for isolated reviewer/request/preflight turns
+#             with git safe.directory=* and all secret/agent vars explicitly removed.
+# Returns   : Env hashref.
+sub isolated_env
+{
+    return {
+        GIT_CONFIG_COUNT         => 1,
+        GIT_CONFIG_KEY_0         => 'safe.directory',
+        GIT_CONFIG_VALUE_0       => '*',
+        AAPP_LOOP_PASSPHRASE_CMD => undef,
+        AAPP_LOOP_PASSPHRASE_BIN => undef,
+        AAPP_LOOP_SIGN_SOCK      => undef,
+        SSH_AUTH_SOCK            => undef,
+        SSH_ASKPASS              => undef,
+        SSH_ASKPASS_REQUIRE      => undef,
+        GPG_AGENT_INFO           => undef,
+    };
+}
+
+# Usage     : my $env = AAPP::Loop::Signing::proxy_env(format => 'ssh'|'openpgp', socket_path => $sock, libexec => $dir)
+# Purpose   : Builds the proxy GIT_CONFIG_COUNT env for an isolated implementer turn.
+#             Uses a non-secret placeholder user.signingkey and points git to libexec/sign-client
+#             with all private-key, passphrase, and agent vars stripped.
+# Returns   : Env hashref.
+sub proxy_env
+{
+    my (%opt)    = @_;
+    my $format   = $opt{format}      or die "AAPP::Loop::Signing::proxy_env: format required";
+    my $sock     = $opt{socket_path} or die "AAPP::Loop::Signing::proxy_env: socket_path required";
+    my $libexec  = $opt{libexec}     // '';
+    my $client   = File::Spec->catfile( $libexec, 'sign-client' );
+    my $prog_key = $format eq 'ssh' ? 'gpg.ssh.program' : 'gpg.program';
+
+    my @entries = (
+        [ 'user.signingkey', 'aapp-loop-sign-proxy' ],
+        [ 'gpg.format',      $format ],
+        [ $prog_key,         $client ],
+        [ 'commit.gpgsign',  'true' ],
+        [ 'safe.directory',  '*' ],
+    );
+
+    my %env = (
+        %{ isolated_env() },
+        GIT_CONFIG_COUNT    => scalar(@entries),
+        AAPP_LOOP_SIGN_SOCK => $sock,
+    );
+    for my $i ( 0 .. $#entries ) {
+        $env{"GIT_CONFIG_KEY_$i"}   = $entries[$i][0];
+        $env{"GIT_CONFIG_VALUE_$i"} = $entries[$i][1];
+    }
+    return \%env;
+}
+
 1;

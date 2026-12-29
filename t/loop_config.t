@@ -349,6 +349,27 @@ CONF
     my $norm_tpl = $tpl_text =~ s/\s+\z//r;
     my $norm_ini = ( $ini_block // '' ) =~ s/\s+\z//r;
     is( $norm_ini, $norm_tpl, 'README.md ini example matches templates/loop/loop.conf.example verbatim' );
+
+    # [isolation] validation and propose() preservation
+    my $f_iso_ok = write_file( "$tmp/iso-ok.conf", valid_config_text(
+        extra => "\n[isolation]\nagent_user = aapp-agent\nagent_group = aapp-loop\nmax_signs_per_turn = 12\n",
+    ) );
+    my ( $iok, $icfg, $ierr ) = AAPP::Loop::Config::load( $f_iso_ok, explicit => 1 );
+    ok( $iok, 'valid [isolation] loads' ) or diag($ierr);
+    is( $icfg->{isolation}{agent_user}, 'aapp-agent', 'agent_user parsed' );
+    is( $icfg->{isolation}{agent_group}, 'aapp-loop', 'agent_group parsed' );
+    is( $icfg->{isolation}{max_signs_per_turn}, 12, 'max_signs_per_turn parsed' );
+    my $prop_iso = AAPP::Loop::Config::propose( $icfg, { antigravity => ['test-agy-low'], claude => { sonnet => 'sonnet' } } );
+    like( $prop_iso, qr{\[isolation\]\nagent_user = aapp-agent}, 'propose preserves [isolation]' );
+
+    my $f_iso_root = write_file( "$tmp/iso-root.conf", valid_config_text( extra => "\n[isolation]\nagent_user = root\n" ) );
+    my ( $ir_ok, undef, $ir_err ) = AAPP::Loop::Config::load( $f_iso_root, explicit => 1 );
+    ok( !$ir_ok, 'isolation agent_user = root refused' );
+    like( $ir_err, qr/root/, 'error mentions root' );
+
+    my $f_iso_empty = write_file( "$tmp/iso-empty.conf", valid_config_text( extra => "\n[isolation]\nagent_group = aapp-loop\n" ) );
+    my ( $ie_ok ) = AAPP::Loop::Config::load( $f_iso_empty, explicit => 1 );
+    ok( !$ie_ok, 'isolation missing agent_user refused' );
 };
 
 done_testing();

@@ -126,12 +126,33 @@ sub main
         return 1;
     }
 
-    # Vendors on PATH.
-    for my $vname ( sort keys %{ $cfg->{vendors} } ) {
-        my $cmd = $cfg->{vendors}{$vname}{cmd};
-        if ( !AAPP::Loop::Kit::find_in_path($cmd) ) {
-            print STDERR "aapp-loop: vendor command '$cmd' ($vname) not found on PATH\n";
+    # 2.5. Verify [isolation] OS accounts exist at preflight (keeps Config::load tests portable).
+    my $agent_user  = $cfg->{isolation}{agent_user};
+    my $agent_group = $cfg->{isolation}{agent_group};
+    if ( defined $agent_user && $agent_user ne '' ) {
+        my @pw = getpwnam($agent_user);
+        if ( !@pw ) {
+            print STDERR "aapp-loop: isolation.agent_user '$agent_user' does not exist\n";
             return 1;
+        }
+        if ( $pw[2] == 0 ) {
+            print STDERR "aapp-loop: isolation.agent_user '$agent_user' must not resolve to UID 0\n";
+            return 1;
+        }
+        if ( defined $agent_group && $agent_group ne '' && !defined getgrnam($agent_group) ) {
+            print STDERR "aapp-loop: isolation.agent_group '$agent_group' does not exist\n";
+            return 1;
+        }
+    }
+
+    # Vendors on PATH (when isolated, check inside agent_user context instead).
+    if ( !defined $agent_user || $agent_user eq '' ) {
+        for my $vname ( sort keys %{ $cfg->{vendors} } ) {
+            my $cmd = $cfg->{vendors}{$vname}{cmd};
+            if ( !AAPP::Loop::Kit::find_in_path($cmd) ) {
+                print STDERR "aapp-loop: vendor command '$cmd' ($vname) not found on PATH\n";
+                return 1;
+            }
         }
     }
 
@@ -157,8 +178,9 @@ sub main
     my $state = AAPP::Loop::State->new( root => $repo, log_dir => $cfg->{logs}{dir} );
     $state->event( 'run_start', mode => $opts->{mode}, config => $cfg->{path}, config_sources => $cfg->{sources}, explicit => $explicit ? JSON::PP::true : JSON::PP::false );
 
-    # 5. Auth check for both vendors.
-    my $runner = sub { AAPP::Loop::Runner::run( @_, cwd => $repo ) };
+    # 5. Auth check for both vendors (routed as agent_user when isolation is enabled).
+    my $iso_env = ( defined $agent_user && $agent_user ne '' ) ? AAPP::Loop::Signing::isolated_env() : undef;
+    my $runner  = sub { AAPP::Loop::Runner::run( @_, cwd => $repo, ( $iso_env ? ( env => $iso_env, agent_user => $agent_user ) : () ) ) };
     for my $vname ( sort keys %{ $cfg->{vendors} } ) {
         my $vc = AAPP::Loop::Vendor::get($vname);
         my ( $ok, $err ) = $vc->auth_status( $cfg->{vendors}{$vname}{cmd}, $runner );
@@ -217,14 +239,19 @@ sub main
     my $max_items      = $opts->{limit} // $cfg->{limits}{max_items};
     my $stop_code      = 0;
     my $active_handle;
+    my $active_proxy;
     my %quota_cache;
     my $quota_unknown_warned = 0;
 
-    local $SIG{INT} = sub {
-        $stop_code = 130;
-        $state->event( 'signal', signal => 'INT' );
+    my $on_signal = sub {
+        my ($sig) = @_;
+        $stop_code = $sig eq 'TERM' ? 143 : 130;
+        $state->event( 'signal', signal => $sig );
         AAPP::Loop::Runner::stop( $active_handle, grace => 5 ) if $active_handle;
+        $active_proxy->stop() if $active_proxy;
     };
+    local $SIG{INT}  = sub { $on_signal->('INT') };
+    local $SIG{TERM} = sub { $on_signal->('TERM') };
 
     my $processed         = 0;
     my $consecutive_fails = 0;
@@ -347,7 +374,10 @@ sub main
             tpl_dir     => $tpl_dir,
             rereview    => $opts->{rereview},
             quota_cache => \%quota_cache,
+            libexec     => $libexec,
+            kit_base    => $kit_base,
             set_handle  => sub { $active_handle = shift },
+            set_proxy   => sub { $active_proxy  = shift },
             is_stopped  => sub { $stop_code },
         );
         $active_handle = undef;
@@ -407,8 +437,14 @@ sub cmd_models
     my ( $cok, $loaded ) = AAPP::Loop::Config::load( $cfg_path, repo => $repo, explicit => defined $cfg_path ? 1 : 0 );
     $cfg = $loaded if $cok;
 
+    my $agent_user  = $cfg->{isolation}{agent_user};
+    my $isolated    = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
     my $agy_cmd = $cfg ? $cfg->{vendors}{antigravity}{cmd} : 'agy';
-    my $agy_res = AAPP::Loop::Runner::run( cmd => [ $agy_cmd, 'models' ], cwd => $repo );
+    my $agy_res = AAPP::Loop::Runner::run(
+        cmd => [ $agy_cmd, 'models' ],
+        cwd => $repo,
+        ( $isolated ? ( env => AAPP::Loop::Signing::isolated_env(), agent_user => $agent_user ) : () ),
+    );
     my $agy_vc  = AAPP::Loop::Vendor::get('antigravity');
     my ( $mok, $agy_models, $merr ) = $agy_vc->parse_models( $agy_res->{stdout} // '' );
     if ( !$mok ) {
@@ -698,12 +734,54 @@ sub _run_item
                 send_notes    => $cfg->{issues}{send_notes},
                 findings      => \@open_findings,
             );
-            my $env = {
-                %$sign_env,
-                AAPP_AGENT_NAME   => $role_cfg->{vendor},
-                AAPP_AGENT_VENDOR => $role_cfg->{vendor},
-                AAPP_AGENT_MODEL  => $role_cfg->{model},
-            };
+            my $agent_user  = $cfg->{isolation}{agent_user};
+            my $agent_group = $cfg->{isolation}{agent_group};
+            my $isolated    = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
+            my $sign_proxy;
+            my $env;
+            my $iso_hook_env = _iso_hook_env( $repo, $opt{kit_base} );
+            if ($isolated) {
+                if ( keys %$sign_env ) {
+                    require AAPP::Loop::SignProxy;
+                    my ( $done_cnt, $total_cnt ) = $plan_file ? AAPP::Loop::Item::plan_tasks($plan_file) : ( 0, 0 );
+                    my $open_cnt = $total_cnt > $done_cnt ? ( $total_cnt - $done_cnt ) : 0;
+                    my $cap = $cfg->{isolation}{max_signs_per_turn}
+                        // AAPP::Loop::SignProxy::default_max_signs( $open_cnt, $is_issue );
+                    my $fmt = $cfg->{signing}{format} // 'ssh';
+                    $sign_proxy = AAPP::Loop::SignProxy::start(
+                        format    => $fmt,
+                        sign_env  => $sign_env,
+                        libexec   => $opt{libexec},
+                        max_signs => $cap,
+                        group     => $agent_group,
+                    );
+                    $opt{set_proxy}->($sign_proxy) if $opt{set_proxy};
+                    $env = {
+                        %$iso_hook_env,
+                        %{ AAPP::Loop::Signing::proxy_env( format => $fmt, socket_path => $sign_proxy->socket_path(), libexec => $opt{libexec} ) },
+                        AAPP_AGENT_NAME   => $role_cfg->{vendor},
+                        AAPP_AGENT_VENDOR => $role_cfg->{vendor},
+                        AAPP_AGENT_MODEL  => $role_cfg->{model},
+                    };
+                }
+                else {
+                    $env = {
+                        %$iso_hook_env,
+                        %{ AAPP::Loop::Signing::isolated_env() },
+                        AAPP_AGENT_NAME   => $role_cfg->{vendor},
+                        AAPP_AGENT_VENDOR => $role_cfg->{vendor},
+                        AAPP_AGENT_MODEL  => $role_cfg->{model},
+                    };
+                }
+            }
+            else {
+                $env = {
+                    %$sign_env,
+                    AAPP_AGENT_NAME   => $role_cfg->{vendor},
+                    AAPP_AGENT_VENDOR => $role_cfg->{vendor},
+                    AAPP_AGENT_MODEL  => $role_cfg->{model},
+                };
+            }
 
             my $settings_file;
             my $cmd = _build_vendor_cmd( $vc, $cfg, 'implementer', $repo, \$settings_file, undef, \@item_allow );
@@ -769,12 +847,16 @@ sub _run_item
                 }
             };
 
-            my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt );
+            my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
             $opt{set_handle}->($h);
             my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
             $opt{set_handle}->(undef);
+            if ($sign_proxy) {
+                $sign_proxy->stop();
+                $opt{set_proxy}->(undef) if $opt{set_proxy};
+            }
             my $dur = time() - $t0;
-            unlink($settings_file) if defined $settings_file && -f $settings_file;
+            _cleanup_settings($settings_file);
 
             $last_raw = $state->save_turn_output( $id, $round, 'implementer', $try, $run_res->{stdout} . "\n" . $run_res->{stderr} );
             if ( $opt{is_stopped}->() ) {
@@ -872,6 +954,7 @@ sub _run_item
                     tpl_dir     => $tpl_dir,
                     plan_file   => $plan_file,
                     base_commit => $base_commit,
+                    kit_base    => $opt{kit_base},
                     tries_ref   => \$total_tries,
                     set_handle  => $opt{set_handle},
                     is_stopped  => $opt{is_stopped},
@@ -1042,8 +1125,12 @@ sub _run_item
                 findings      => \@rev_findings,
                 deviations    => \@rev_deviations,
             );
+            my $agent_user = $cfg->{isolation}{agent_user};
+            my $isolated   = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
+            # Reviewer turns never commit or receive a signing socket.
             my $env = {
-                %$sign_env,
+                %{ $isolated ? _iso_hook_env( $repo, $opt{kit_base} ) : {} },
+                %{ $isolated ? AAPP::Loop::Signing::isolated_env() : {} },
                 AAPP_AGENT_NAME   => $role_cfg->{vendor},
                 AAPP_AGENT_VENDOR => $role_cfg->{vendor},
                 AAPP_AGENT_MODEL  => $role_cfg->{model},
@@ -1072,12 +1159,12 @@ sub _run_item
                     $last_hb = $now;
                 }
             };
-            my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt );
+            my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
             $opt{set_handle}->($h);
             my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
             $opt{set_handle}->(undef);
             my $dur = time() - $t0;
-            unlink($settings_file) if defined $settings_file && -f $settings_file;
+            _cleanup_settings($settings_file);
 
             $last_raw = $state->save_turn_output( $id, $round, 'reviewer', $try, $run_res->{stdout} . "\n" . $run_res->{stderr} );
             if ( $opt{is_stopped}->() ) {
@@ -1257,8 +1344,18 @@ sub _run_request_turn
         diff          => $diff_res->{stdout} // '',
         requests      => $opt{pending},
     );
-    my $env = {
-        %{ $opt{sign_env} },
+    my $agent_user = $opt{cfg}{isolation}{agent_user};
+    my $isolated   = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
+    # Split env: agent CLI receives NO signing socket or secrets; aapp-loop signs amend decisions itself.
+    my $agent_env = {
+        %{ $isolated ? _iso_hook_env( $opt{repo}, $opt{kit_base} ) : {} },
+        %{ $isolated ? AAPP::Loop::Signing::isolated_env() : {} },
+        AAPP_AGENT_NAME   => $role_cfg->{vendor},
+        AAPP_AGENT_VENDOR => $role_cfg->{vendor},
+        AAPP_AGENT_MODEL  => $role_cfg->{model},
+    };
+    my $loop_sign_env = {
+        %{ $opt{sign_env} // {} },
         AAPP_AGENT_NAME   => $role_cfg->{vendor},
         AAPP_AGENT_VENDOR => $role_cfg->{vendor},
         AAPP_AGENT_MODEL  => $role_cfg->{model},
@@ -1295,12 +1392,12 @@ sub _run_request_turn
             }
         };
         $opt{tries_ref} && ${ $opt{tries_ref} }++;
-        my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $opt{worktree}, env => $env, stdin => $prompt );
+        my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $opt{worktree}, env => $agent_env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
         $opt{set_handle}->($h);
         my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
         $opt{set_handle}->(undef);
         my $dur = time() - $t0;
-        unlink($settings_file) if defined $settings_file && -f $settings_file;
+        _cleanup_settings($settings_file);
 
         my $raw_path = $opt{state}->save_turn_output( $opt{id}, $opt{round}, 'request', $try, ( $run_res->{stdout} // '' ) . "\n" . ( $run_res->{stderr} // '' ) );
         return ( 0, 'interrupted during request turn', 1 ) if $opt{is_stopped}->();
@@ -1338,7 +1435,7 @@ sub _run_request_turn
         my @args = $ans->{approve}
             ? ( 'amend', 'approve', $opt{id}, "R$ans->{n}" )
             : ( 'amend', 'refuse',  $opt{id}, "R$ans->{n}", $ans->{reason} );
-        my $res = AAPP::Loop::Item::aapp_cmd( $opt{worktree}, $env, @args );
+        my $res = AAPP::Loop::Item::aapp_cmd( $opt{worktree}, $loop_sign_env, @args );
         my $verb = $ans->{approve} ? 'approve' : 'refuse';
         if ( $res->{exit_code} == 0 ) {
             _log("item $opt{id} r$opt{round} request R$ans->{n}: ${verb}d ($ans->{reason})");
@@ -1351,7 +1448,7 @@ sub _run_request_turn
             if ( $ans->{approve} ) {
                 # Per §2.9: if the kit refuses approve, refuse the request so it does not loop pending.
                 my $rwhy = "Kit refused approval: $err";
-                AAPP::Loop::Item::aapp_cmd( $opt{worktree}, $env, 'amend', 'refuse', $opt{id}, "R$ans->{n}", $rwhy );
+                AAPP::Loop::Item::aapp_cmd( $opt{worktree}, $loop_sign_env, 'amend', 'refuse', $opt{id}, "R$ans->{n}", $rwhy );
                 push @refusal_notes, "Request R$ans->{n} refused by kit: $err";
             }
         }
@@ -1363,8 +1460,14 @@ sub _run_request_turn
 sub _check_models_available
 {
     my ( $repo, $cfg ) = @_;
+    my $agent_user = $cfg->{isolation}{agent_user};
+    my $isolated   = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
     my $agy_cmd = $cfg->{vendors}{antigravity}{cmd};
-    my $agy_res = AAPP::Loop::Runner::run( cmd => [ $agy_cmd, 'models' ], cwd => $repo );
+    my $agy_res = AAPP::Loop::Runner::run(
+        cmd => [ $agy_cmd, 'models' ],
+        cwd => $repo,
+        ( $isolated ? ( env => AAPP::Loop::Signing::isolated_env(), agent_user => $agent_user ) : () ),
+    );
     if ( $agy_res->{exit_code} != 0 ) {
         return ( 0, "antigravity model check failed ('$agy_cmd models' exited $agy_res->{exit_code}); run 'aapp-loop models'" );
     }
@@ -1397,7 +1500,13 @@ sub _check_quota
         my $q;
         if ( $r->{vendor} eq 'antigravity' ) {
             # Always read agy quota fresh per item and model group (F27).
-            my $res = AAPP::Loop::Runner::run( cmd => [ $opt{cfg}{vendors}{antigravity}{cmd}, 'usage', '--json' ], cwd => $opt{repo} );
+            my $agent_user = $opt{cfg}{isolation}{agent_user};
+            my $isolated   = ( defined $agent_user && $agent_user ne '' ) ? 1 : 0;
+            my $res = AAPP::Loop::Runner::run(
+                cmd => [ $opt{cfg}{vendors}{antigravity}{cmd}, 'usage', '--json' ],
+                cwd => $opt{repo},
+                ( $isolated ? ( env => AAPP::Loop::Signing::isolated_env(), agent_user => $agent_user ) : () ),
+            );
             $q = AAPP::Loop::Vendor::Antigravity->parse_quota( $res->{stdout} // '', $r->{model} );
         }
         else {
@@ -1535,7 +1644,41 @@ sub _build_vendor_cmd
 
     if ( $rc->{vendor} eq 'antigravity' ) {
         my $s = $vc->build_settings( role => $role, allow => ( $allow // $cfg->{commands}{allow} ) );
-        my ( $fh, $path ) = File::Temp::tempfile( 'aapp-loop-agy-XXXXXX', TMPDIR => 1, SUFFIX => '.json' );
+        my $agent_user  = $cfg->{isolation}{agent_user};
+        my $agent_group = $cfg->{isolation}{agent_group};
+        my ( $fh, $path );
+        if ( defined $agent_user && $agent_user ne '' ) {
+            # Place settings JSON in a 0750 group-readable dir so agent_user can read it without EACCES.
+            my $sdir = File::Temp::tempdir( 'aapp-loop-agy-XXXXXX', TMPDIR => 1, CLEANUP => 0 );
+            chmod( 0750, $sdir );
+            if ( defined $agent_group && $agent_group ne '' ) {
+                my $gid = getgrnam($agent_group);
+                if ( !defined $gid ) {
+                    File::Path::remove_tree($sdir);
+                    die "aapp-loop: isolation.agent_group '$agent_group' does not exist\n";
+                }
+                if ( chown( -1, $gid, $sdir ) != 1 ) {
+                    my $err = $!;
+                    File::Path::remove_tree($sdir);
+                    die "aapp-loop: chown group '$agent_group' on '$sdir' failed: $err\n";
+                }
+            }
+            $path = File::Spec->catfile( $sdir, 'settings.json' );
+            open( $fh, '>', $path ) or die "write $path: $!";
+            chmod( 0640, $path );
+            if ( defined $agent_group && $agent_group ne '' ) {
+                my $gid = getgrnam($agent_group);
+                if ( !defined $gid || chown( -1, $gid, $path ) != 1 ) {
+                    my $err = $!;
+                    close($fh);
+                    File::Path::remove_tree($sdir);
+                    die "aapp-loop: chown group '$agent_group' on '$path' failed: $err\n";
+                }
+            }
+        }
+        else {
+            ( $fh, $path ) = File::Temp::tempfile( 'aapp-loop-agy-XXXXXX', TMPDIR => 1, SUFFIX => '.json' );
+        }
         print {$fh} JSON::PP->new->utf8->canonical->encode($s);
         close($fh);
         $settings_path = $path;
@@ -1615,6 +1758,27 @@ sub _is_paused
     my $snap = AAPP::Paths::state_file('aapp_paused');
     return 0 unless defined $snap;
     return AAPP::Pause::is_paused( { snapshot => $snap, plans => "$repo/.plans" } );
+}
+
+sub _iso_hook_env
+{
+    my ( $repo, $kit_base ) = @_;
+    my $kit_lib = ( defined $kit_base && $kit_base ne '' ) ? "$kit_base/lib" : $ENV{AAPP_LIB};
+    return {
+        ( defined $kit_lib && $kit_lib ne '' ? ( AAPP_LIB => $kit_lib ) : () ),
+        ( defined $repo    && $repo    ne '' ? ( REPO_ROOT => $repo, AAPP_REPO_ROOT => $repo ) : () ),
+    };
+}
+
+sub _cleanup_settings
+{
+    my ($path) = @_;
+    return unless defined $path;
+    unlink($path) if -f $path;
+    my $dir = File::Basename::dirname($path);
+    if ( defined $dir && $dir =~ /aapp-loop-agy-/ && -d $dir ) {
+        File::Path::remove_tree($dir);
+    }
 }
 
 sub _release_lock

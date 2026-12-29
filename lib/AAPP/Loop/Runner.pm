@@ -6,23 +6,46 @@ use utf8;
 use v5.26;
 
 use Encode      qw(FB_DEFAULT);
-use Errno       qw(EAGAIN EWOULDBLOCK EPIPE);
+use Errno       qw(EAGAIN EWOULDBLOCK EPERM EPIPE);
 use Fcntl       ();
 use IO::Select  ();
 use POSIX       ();
 use Time::HiRes ();
 
-# Usage     : my $handle = AAPP::Loop::Runner::start(cmd => \@cmd, cwd => $dir, env => \%env, stdin => $text)
+# Usage     : my $wrapped = AAPP::Loop::Runner::build_isolated_cmd(\@cmd, \%env, $agent_user)
+# Purpose   : Wraps a command in `sudo -n -H -u <agent_user> -- /usr/bin/env KEY=VAL ... <cmd>`
+#             passing only explicitly allowlisted non-secret environment variables (no shell, no -E).
+# Returns   : Arrayref command list.
+sub build_isolated_cmd
+{
+    my ( $cmd, $env, $agent_user ) = @_;
+    return [ @$cmd ] if !defined $agent_user || $agent_user eq '';
+
+    my @kv;
+    if ( ref $env eq 'HASH' ) {
+        for my $k ( sort keys %$env ) {
+            next unless defined $env->{$k};
+            next unless $k =~ /\A(?:GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|AAPP_LOOP_SIGN_SOCK|AAPP_LIB|AAPP_AGENT_[A-Z0-9_]+|REPO_ROOT|AAPP_REPO_ROOT|PATH|LANG|LC_[A-Z0-9_]+|TERM|HOME|XDG_[A-Z0-9_]+)\z/;
+            push @kv, "$k=$env->{$k}";
+        }
+    }
+    return [ 'sudo', '-n', '-H', '-u', $agent_user, '--', '/usr/bin/env', @kv, @$cmd ];
+}
+
+# Usage     : my $handle = AAPP::Loop::Runner::start(cmd => \@cmd, cwd => $dir, env => \%env, stdin => $text, agent_user => $user)
 # Purpose   : Forks and execs a command directly (no shell) in its own session/process group with
 #             piped stdout/stderr and non-blocking stdin streamed during wait() to avoid deadlocks.
+#             When agent_user is set, invokes via sudo -n -H -u with allowlisted env.
 # Returns   : Handle hashref containing pid, pipe fds, stdin buffer, and state flags.
 sub start
 {
-    my (%opt) = @_;
-    my $cmd   = $opt{cmd} or die "AAPP::Loop::Runner::start: cmd required";
-    my $cwd   = $opt{cwd};
-    my $env   = $opt{env};
-    my $stdin = $opt{stdin};
+    my (%opt)      = @_;
+    my $cmd        = $opt{cmd} or die "AAPP::Loop::Runner::start: cmd required";
+    my $cwd        = $opt{cwd};
+    my $env        = $opt{env};
+    my $stdin      = $opt{stdin};
+    my $agent_user = $opt{agent_user};
+    my $exec_cmd   = build_isolated_cmd( $cmd, $env, $agent_user );
 
     pipe( my $out_r, my $out_w ) or die "pipe stdout: $!";
     pipe( my $err_r, my $err_w ) or die "pipe stderr: $!";
@@ -58,7 +81,7 @@ sub start
         if ( defined $cwd && $cwd ne '' ) {
             chdir($cwd) or POSIX::_exit(127);
         }
-        if ($env) {
+        if ( $env && !( defined $agent_user && $agent_user ne '' ) ) {
             for my $k ( keys %$env ) {
                 if ( defined $env->{$k} ) {
                     $ENV{$k} = $env->{$k};
@@ -68,7 +91,7 @@ sub start
                 }
             }
         }
-        exec { $cmd->[0] } @$cmd or POSIX::_exit(127);
+        exec { $exec_cmd->[0] } @$exec_cmd or POSIX::_exit(127);
     }
 
     # Parent: best-effort setpgid in case child hasn't run it yet.
@@ -94,6 +117,7 @@ sub start
 
     return {
         pid          => $pid,
+        agent_user   => $agent_user,
         in_fh        => $in_w,
         in_buf       => $in_bytes,
         in_off       => 0,
@@ -243,18 +267,27 @@ sub stop
     my ( $h, %opt ) = @_;
     return _result($h) if $h->{done};
 
-    my $grace = defined $opt{grace} ? $opt{grace} : 5;
-    my $pid   = $h->{pid};
+    my $grace      = defined $opt{grace} ? $opt{grace} : 5;
+    my $pid        = $h->{pid};
+    my $agent_user = $h->{agent_user};
+    my $sudo_kill  = $opt{sudo_kill} // sub {
+        my ( $sig, $target_pid ) = @_;
+        system( 'sudo', '-n', '-u', $agent_user, '--', '/bin/kill', "-$sig", '--', "$target_pid" );
+    };
 
     $h->{stopped}  = 1;
     $h->{signaled} = 1;
 
-    # Send TERM to the process (and its group).
     # Send TERM first so CLIs can tear down their own subprocesses cleanly, then
     # escalate to KILL on the whole group if the process ignores TERM past $grace.
-    # Deliberately leave pipe fds open so a concurrent wait() returns cleanly.
-    kill( 'TERM', $pid );
-    kill( 'TERM', -$pid );
+    # Capture $! right after each kill() so EPERM is never clobbered.
+    my $t1 = kill( 'TERM', $pid );
+    my $e1 = $t1 ? 0 : ( $! + 0 );
+    my $t2 = kill( 'TERM', -$pid );
+    my $e2 = $t2 ? 0 : ( $! + 0 );
+    if ( defined $agent_user && $agent_user ne '' && ( $e1 == EPERM || $e2 == EPERM ) ) {
+        $sudo_kill->( 'TERM', -$pid );
+    }
 
     my $deadline = Time::HiRes::time() + $grace;
     my $reaped   = 0;
@@ -268,14 +301,22 @@ sub stop
     }
 
     if ( !$reaped ) {
-        kill( 'KILL', -$pid );
-        kill( 'KILL', $pid );
+        my $k1 = kill( 'KILL', -$pid );
+        my $ke1 = $k1 ? 0 : ( $! + 0 );
+        my $k2 = kill( 'KILL', $pid );
+        my $ke2 = $k2 ? 0 : ( $! + 0 );
+        if ( defined $agent_user && $agent_user ne '' && ( $ke1 == EPERM || $ke2 == EPERM ) ) {
+            $sudo_kill->( 'KILL', -$pid );
+        }
         $h->{killed} = 1;
         waitpid( $pid, 0 );
     }
     else {
-        # Ensure any remaining descendants in the group are gone.
-        kill( 'KILL', -$pid );
+        my $k  = kill( 'KILL', -$pid );
+        my $ke = $k ? 0 : ( $! + 0 );
+        if ( defined $agent_user && $agent_user ne '' && $ke == EPERM ) {
+            $sudo_kill->( 'KILL', -$pid );
+        }
     }
 
     my $status = $?;

@@ -184,4 +184,21 @@ subtest 'SSH key without passphrase and with passphrase_cmd' => sub {
     unlike( $terr_badpw // '', qr/\Q$secret\E/, 'secret not in error' );
 };
 
+subtest 'proxy_env and isolated_env strip secrets and set safe.directory' => sub {
+    my $iso = AAPP::Loop::Signing::isolated_env();
+    is( $iso->{GIT_CONFIG_COUNT}, 1, 'isolated_env sets 1 git config entry' );
+    is( $iso->{GIT_CONFIG_KEY_0}, 'safe.directory', 'isolated_env sets safe.directory' );
+    is( $iso->{GIT_CONFIG_VALUE_0}, '*', 'isolated_env sets safe.directory=*' );
+    for my $secret_k (qw(AAPP_LOOP_PASSPHRASE_CMD AAPP_LOOP_PASSPHRASE_BIN AAPP_LOOP_SIGN_SOCK SSH_AUTH_SOCK SSH_ASKPASS GPG_AGENT_INFO)) {
+        ok( exists $iso->{$secret_k} && !defined $iso->{$secret_k}, "isolated_env clears $secret_k" );
+    }
+
+    my $penv = AAPP::Loop::Signing::proxy_env( format => 'ssh', socket_path => '/tmp/s.sock', libexec => "$ROOT/libexec" );
+    is( $penv->{AAPP_LOOP_SIGN_SOCK}, '/tmp/s.sock', 'proxy_env sets socket path' );
+    is( $penv->{GIT_CONFIG_VALUE_0}, 'aapp-loop-sign-proxy', 'proxy_env uses non-secret placeholder key' );
+    is( $penv->{GIT_CONFIG_KEY_2}, 'gpg.ssh.program', 'proxy_env sets gpg.ssh.program for ssh' );
+    like( $penv->{GIT_CONFIG_VALUE_2}, qr/sign-client$/, 'proxy_env points to libexec/sign-client' );
+    ok( exists $penv->{AAPP_LOOP_PASSPHRASE_CMD} && !defined $penv->{AAPP_LOOP_PASSPHRASE_CMD}, 'proxy_env clears passphrase cmd' );
+};
+
 done_testing();

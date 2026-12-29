@@ -116,4 +116,33 @@ subtest 'UTF-8 multi-byte character split across reads stays intact (F30)' => su
     is( length( $res->{stdout} ), 20000, '20000 em-dashes decoded cleanly without split-byte corruption' );
 };
 
+subtest 'build_isolated_cmd uses sudo -n -H -u and strict env allowlist' => sub {
+    my $wrapped = AAPP::Loop::Runner::build_isolated_cmd(
+        [ 'agy', '--no-server' ],
+        {
+            AAPP_LOOP_SIGN_SOCK      => '/tmp/sign.sock',
+            AAPP_LIB                 => '/opt/aapp-kit/lib',
+            AAPP_AGENT_VENDOR        => 'antigravity',
+            AAPP_LOOP_PASSPHRASE_CMD => '/secret/pw',
+            AWS_SECRET_ACCESS_KEY    => 'nope',
+            GIT_CONFIG_COUNT         => 1,
+            GIT_CONFIG_KEY_0         => 'safe.directory',
+            GIT_CONFIG_VALUE_0       => '*',
+        },
+        'aapp-agent',
+    );
+    is_deeply(
+        [ @$wrapped[ 0 .. 6 ] ],
+        [ 'sudo', '-n', '-H', '-u', 'aapp-agent', '--', '/usr/bin/env' ],
+        'wraps with sudo -n -H -u aapp-agent -- /usr/bin/env (no -E)'
+    );
+    my $joined = join( ' ', @$wrapped );
+    like( $joined, qr/AAPP_LOOP_SIGN_SOCK=\/tmp\/sign\.sock/, 'allowlisted socket var forwarded' );
+    like( $joined, qr/AAPP_LIB=\/opt\/aapp-kit\/lib/, 'allowlisted AAPP_LIB var forwarded' );
+    like( $joined, qr/AAPP_AGENT_VENDOR=antigravity/, 'allowlisted agent var forwarded' );
+    unlike( $joined, qr/PASSPHRASE/, 'secret passphrase var dropped' );
+    unlike( $joined, qr/AWS_SECRET/, 'unrelated secret var dropped' );
+    is_deeply( [ @$wrapped[ -2, -1 ] ], [ 'agy', '--no-server' ], 'original command preserved at end' );
+};
+
 done_testing();

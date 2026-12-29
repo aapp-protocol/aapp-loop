@@ -1,0 +1,132 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use v5.26;
+
+use IO::Socket::UNIX ();
+
+my $sock_path = $ENV{AAPP_LOOP_SIGN_SOCK} // '';
+if ( $sock_path eq '' ) {
+    print STDERR "sign-client: AAPP_LOOP_SIGN_SOCK is not set\n";
+    exit 1;
+}
+
+# Detect git's SSH vs OpenPGP signing invocation.
+my $is_ssh    = grep { $_ eq '-Y' } @ARGV;
+my $status_fd;
+for my $i ( 0 .. $#ARGV ) {
+    if ( $ARGV[$i] =~ /^--status-fd=(\d+)\z/ ) {
+        $status_fd = $1 + 0;
+    }
+    elsif ( $ARGV[$i] eq '--status-fd' && defined $ARGV[ $i + 1 ] && $ARGV[ $i + 1 ] =~ /^\d+\z/ ) {
+        $status_fd = $ARGV[ $i + 1 ] + 0;
+    }
+}
+
+sub _read_exact
+{
+    my ( $fh, $want ) = @_;
+    my $buf = '';
+    while ( length($buf) < $want ) {
+        my $chunk = '';
+        my $n = sysread( $fh, $chunk, $want - length($buf) );
+        return if !defined $n || $n == 0;
+        $buf .= $chunk;
+    }
+    return $buf;
+}
+
+sub _write_all
+{
+    my ( $fh, $data ) = @_;
+    my $off = 0;
+    while ( $off < length($data) ) {
+        my $n = syswrite( $fh, $data, length($data) - $off, $off );
+        return 0 if !defined $n || $n <= 0;
+        $off += $n;
+    }
+    return 1;
+}
+
+sub request_signature
+{
+    my ( $format, $payload ) = @_;
+    my $sock = IO::Socket::UNIX->new(
+        Type => IO::Socket::UNIX::SOCK_STREAM(),
+        Peer => $sock_path,
+    ) or do {
+        print STDERR "sign-client: cannot connect to '$sock_path': $!\n";
+        return;
+    };
+    binmode($sock);
+
+    my $req = pack( 'N', length($format) ) . $format . pack( 'N', length($payload) ) . $payload;
+    if ( !_write_all( $sock, $req ) ) {
+        print STDERR "sign-client: failed sending request\n";
+        close($sock);
+        return;
+    }
+
+    my $hdr = _read_exact( $sock, 6 );
+    if ( !defined $hdr ) {
+        print STDERR "sign-client: truncated response header\n";
+        close($sock);
+        return;
+    }
+    my ( $status, $len ) = unpack( 'a2N', $hdr );
+    my $body = $len > 0 ? _read_exact( $sock, $len ) : '';
+    close($sock);
+
+    if ( !defined $body ) {
+        print STDERR "sign-client: truncated response body\n";
+        return;
+    }
+    if ( $status ne 'OK' ) {
+        print STDERR "sign-client: $body\n";
+        return;
+    }
+    return $body;
+}
+
+if ($is_ssh) {
+    my $buf_file = $ARGV[-1];
+    if ( !defined $buf_file || !-f $buf_file ) {
+        print STDERR "sign-client: ssh buffer file missing\n";
+        exit 1;
+    }
+    open( my $fh, '<:raw', $buf_file ) or do {
+        print STDERR "sign-client: cannot read '$buf_file': $!\n";
+        exit 1;
+    };
+    my $payload = do { local $/; <$fh> };
+    close($fh);
+
+    my $sig = request_signature( 'ssh', $payload );
+    exit 1 unless defined $sig;
+
+    my $sig_file = "$buf_file.sig";
+    open( my $sfh, '>:raw', $sig_file ) or do {
+        print STDERR "sign-client: cannot write '$sig_file': $!\n";
+        exit 1;
+    };
+    print {$sfh} $sig;
+    close($sfh);
+    exit 0;
+}
+
+# OpenPGP mode: read commit/tag payload from STDIN, print armored signature to STDOUT,
+# and emit SIG_CREATED on --status-fd so git accepts the signature.
+binmode(STDIN);
+binmode(STDOUT);
+my $payload = do { local $/; <STDIN> };
+my $sig = request_signature( 'openpgp', $payload );
+exit 1 unless defined $sig;
+
+print STDOUT $sig;
+if ( defined $status_fd ) {
+    if ( open( my $stfh, '>&=', $status_fd ) ) {
+        print {$stfh} "[GNUPG:] SIG_CREATED D 0 0 0 0 0 0 0 0 0 0 0 0\n";
+        close($stfh);
+    }
+}
+exit 0;

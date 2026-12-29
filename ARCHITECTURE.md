@@ -108,6 +108,7 @@ CLI args -> Pre-flight -> Collect queue (issues before plans for `all`)
 - `libexec/passphrase` runs `passphrase_cmd` as an argv list (no shell) and prints only its first line; the passphrase never enters arguments, logs, or events.
 - `libexec/gpg-sign` clears `FD_CLOEXEC` on the passphrase pipe fd and preserves `STDIN` so `gpg` receives git's commit data directly.
 - `test_signature()` runs `git commit-tree -S HEAD^{tree}` at pre-flight and before every turn without creating commits or moving refs.
+- When `[isolation]` is configured, vendor CLIs run via `sudo -n -H -u <agent_user> -- /usr/bin/env ...` with an explicit env allowlist (never `sudo -E`). Implementer turns receive only a short-lived Unix domain socket (`AAPP_LOOP_SIGN_SOCK`) served by a forked `AAPP::Loop::SignProxy` child using length-prefixed `(format, payload)` frames (`64 KiB` max payload, `max_signs_per_turn` cap) and `libexec/sign-client` (SSH `<file>.sig` and OpenPGP `--status-fd` + `SIG_CREATED`). Reviewer and request turns receive no signing socket. Private keys, `passphrase_cmd`, and `state/<item-id>.json` never leave `aapp-loop`.
 
 ### Kit Reuse & Local Records (`Item.pm`, `State.pm`)
 - Plan headers (`Base`), §3 task counts/open tasks, and §2/§4 section text are read through the kit's `AAPP::Doc::Plan` / `AAPP::Doc::Head` rather than custom regexes.
