@@ -32,10 +32,10 @@ After P-1 and P-2 landed, two operational gaps remain:
 - `events.jsonl` and `turns/*.log` live under `<log-root>/`. Resume state (`<item-id>.json`) stays either under `.plans/pickup/scratch/loop/` (tied to the repo) or moves under `<log-root>/` — see Question 4.
 
 ### B. 3-Tier Config Resolution (`AAPP::Loop::Config`)
-- Order from lowest to highest precedence:
-  1. **Central system config:** `AAPP::Paths::sys_conf_dir()/loop.conf` (root-owned, not group/other writable).
-  2. **Per-repo general config:** path decided in Question 1 (e.g. `<repo>/.plans/pickup/loop.conf` or `<repo>/.aapp/loop.conf`).
-  3. **CLI explicit config:** `config <path>`.
+- All persistent configs live outside the agents' reach under `AAPP::Paths::sys_conf_dir()` (e.g. `/etc/aapp/`), root-owned and not writable by group or others:
+  1. **Central system config:** `<sys_conf_dir>/loop.conf`
+  2. **Per-repo system config:** `<sys_conf_dir>/loop/<repo-id>/loop.conf` (using the same deterministic `<repo-id>` slug as the log directory)
+  3. **CLI explicit config:** `config <path>` (skips ownership check for tests/trials and notes the file in the summary).
 - Exact behavior (**merge key-by-key** vs **highest-present file wins**) is decided in Question 2.
 - Security invariant: forbidden `commands.allow` prefixes (`aapp amend approve|refuse|decision`) remain rejected at every layer.
 
@@ -85,14 +85,13 @@ After P-1 and P-2 landed, two operational gaps remain:
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-* [ ] **Question 1:** Where should the **per-repo general config** live?
-  - Option A: `<repo>/.plans/pickup/loop.conf` (local only, never committed — safe for per-machine models/paths).
-  - Option B: `<repo>/.aapp/loop.conf` (tracked in repo, or gitignored).
+* [x] **Question 1:** Where should the **per-repo general config** live? — **Decision:** Outside the agents' reach under `<sys_conf_dir>/loop/<repo-id>/loop.conf` (e.g. `/etc/aapp/loop/<repo-id>/loop.conf`), never inside the repository.
 * [ ] **Question 2:** Should the 3 config layers **override whole-file** (CLI > per-repo > central, whichever exists first) or **merge key-by-key** (central provides defaults, per-repo overrides specific keys, CLI overrides on top)?
-* [ ] **Question 3:** Keep the security invariant that **central system config** must be root-owned (unless overridden by `config <path>`), and allow **per-repo config** to be owned by the running user?
+* [x] **Question 3:** Keep the security invariant that **central system config** must be root-owned (unless overridden by `config <path>`), and allow **per-repo config** to be owned by the running user? — **Decision:** Both central and per-repo configs live under `<sys_conf_dir>` and must be root-owned and not group/other writable; only explicit `config <path>` skips the ownership check.
 * [ ] **Question 4:** Should the tiny resume cursor (`<item-id>.json`) stay in `.plans/pickup/scratch/loop/` (tied to the repo) while `events.jsonl` and `turns/*.log` move to the external log dir, or should all three move to `<log-root>/`?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
 * **2026-12-29:** Drafted after P-2 landed to give logs a proper home outside the repo and support 3-tier `loop.conf` lookup.
+* **2026-12-29:** Resolved Questions 1 & 3: both central and per-repo configs live under `<sys_conf_dir>` (`<sys_conf_dir>/loop.conf` and `<sys_conf_dir>/loop/<repo-id>/loop.conf`), root-owned and out of agents' reach; only explicit `config <path>` skips the ownership check.
