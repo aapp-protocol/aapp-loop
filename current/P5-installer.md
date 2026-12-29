@@ -26,14 +26,15 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 - **Synced with `agent-planning-kit` P-263 system install layout:**
   - Respects `AAPP_SYSTEM_PREFIX` (default `/usr/local`) so tests can run against a throwaway prefix.
   - Installs into `<system_prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`, owned by `<loop_user>`, world-readable, owner-writable only — never writable by `<agent_user>`) with a symlink at `<system_prefix>/bin/aapp-loop` (default `/usr/local/bin/aapp-loop`), matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp`.
-  - Checks that `aapp` is installed before proceeding (system kit at `<system_prefix>/share/aapp-kit` preferred; behavior when `aapp` is a home install or `develop` checkout decided in Question 4).
+  - Checks that `aapp` is installed before proceeding: prefers system kit at `<system_prefix>/share/aapp-kit`; **refuses by default** if only a `develop` checkout or home install is found, unless explicit `allow-dev-kit` is passed (which prints a warning naming the kit path). `dry-run` always reports the detected kit.
   - Atomic replace matching P-263: stage into a sibling directory, verify no symlinks and strip setuid/setgid/foreign write bits, rename old aside, rename new in, roll back on failure.
 - **Subcommands (bare tokens):**
-  - `install [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [dry-run]`
+  - `install [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]`
+  - `uninstall [prefix <dir>] [dry-run]` — removes `<prefix>/share/aapp-loop`, `<prefix>/bin/aapp-loop` (only if it symlinks into `<prefix>/share/aapp-loop`), and `/etc/sudoers.d/aapp-loop`, while **leaving users, `<sysconf>/loop.conf`, `<sysconf>/loop/`, and `<logroot>` intact** for safety.
   - `dry-run` prints every action it would take without requiring root or modifying the host.
 - **Idempotent steps performed by `install`:**
   1. Require UID 0 (unless `dry-run` is passed).
-  2. Check that `aapp` is installed (and handle `develop`/home install per Question 4).
+  2. Check that `aapp` is installed (require `<prefix>/share/aapp-kit` by default; `allow-dev-kit` allows home/`develop` kit with a warning).
   3. Create system group (`agent_group`, default `aapp-loop`) and system users (`loop_user`, default `aapp-loop`; `agent_user`, default `aapp-agent`) with minimal home dirs if missing (never overwriting existing accounts).
   4. Stage and atomically install `aapp-loop` (`0755`), `lib/`, `libexec/` (`0755` executables), and `templates/` under `<prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`), symlinking `<prefix>/bin/aapp-loop` → `<prefix>/share/aapp-loop/aapp-loop`.
   5. Install starter `templates/loop/loop.conf.example` to `<sysconf>/loop.conf` (root-owned, `0644`) **only if absent** (never overwrites an existing operator config).
@@ -52,10 +53,10 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Installer Script
-- [ ] Task 1.1: Create `scripts/install` (executable `0755`) implementing idempotent `install` and `dry-run` with bare-token options, user/group creation, file installation, non-clobbering `loop.conf`, `visudo -cf` validated sudoers rule (`!use_pty`), and log dir setup.
+- [ ] Task 1.1: Create `scripts/install` (Perl 5.26+, executable `0755`) implementing idempotent `install`, safe `uninstall` (keeping users/configs/logs), and `dry-run` with bare-token options, P-263 kit check (`allow-dev-kit`), user/group creation, atomic staged install to `<prefix>/share/aapp-loop` + `<prefix>/bin/aapp-loop` symlink, non-clobbering `loop.conf`, `visudo -cf` validated sudoers rule (`!use_pty`), and log dir setup.
 
 ### Phase 2: Verification & Documentation
-- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, permissions, `!use_pty`, `/usr/bin/env`, `/bin/kill`), and non-root refusal without `dry-run`; run `prove -lr t/`.
+- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, permissions, `!use_pty`, `/usr/bin/env`, `/bin/kill`, `uninstall` plan), kit check (`allow-dev-kit`), and non-root refusal without `dry-run`; run `prove -lr t/`.
 - [ ] Task 2.2: Add the **Installation** section to `README.md` and update `.agents/CODEMAP.md`.
 
 ---
@@ -76,13 +77,14 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-* [ ] **Question 1:** Write `scripts/install` in **Perl 5.26+** (matching `aapp-loop` and `scripts/live-trial`) or **POSIX `sh`**?
-* [ ] **Question 2:** Default install prefix **`/usr/local/share/aapp-loop`** with symlink at **`/usr/local/bin/aapp-loop`** (matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp` and honoring `AAPP_SYSTEM_PREFIX`) — sound right?
-* [ ] **Question 3:** Should `scripts/install` also include an `uninstall` subcommand (removing installed files and sudoers, leaving users, configs, and logs intact for safety), or stay `install` + `dry-run` only?
-* [ ] **Question 4:** If `aapp` is installed only via `aapp develop` (or a home install) rather than the P-263 system kit (`/usr/local/share/aapp-kit`), should `scripts/install` **refuse** (so `aapp-agent` never runs a mutable checkout), **warn and continue**, or require an explicit override token (e.g. `allow-dev-kit`)?
+* [x] **Question 1:** Write `scripts/install` in **Perl 5.26+** (matching `aapp-loop` and `scripts/live-trial`) or **POSIX `sh`**? — **Decision:** Perl 5.26+.
+* [x] **Question 2:** Default install prefix **`/usr/local/share/aapp-loop`** with symlink at **`/usr/local/bin/aapp-loop`** (matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp` and honoring `AAPP_SYSTEM_PREFIX`) — sound right? — **Decision:** Yes — `/usr/local/share/aapp-loop` + `/usr/local/bin/aapp-loop` symlink, honoring `AAPP_SYSTEM_PREFIX`.
+* [x] **Question 3:** Should `scripts/install` also include an `uninstall` subcommand (removing installed files and sudoers, leaving users, configs, and logs intact for safety), or stay `install` + `dry-run` only? — **Decision:** Include safe `uninstall` (removes installed files, symlink, and sudoers; leaves users, configs, and logs intact).
+* [x] **Question 4:** If `aapp` is installed only via `aapp develop` (or a home install) rather than the P-263 system kit (`/usr/local/share/aapp-kit`), should `scripts/install` **refuse** (so `aapp-agent` never runs a mutable checkout), **warn and continue**, or require an explicit override token (e.g. `allow-dev-kit`)? — **Decision:** Refuse by default when the system kit is missing, with explicit `allow-dev-kit` override printing a warning naming the kit path (`dry-run` always reports the detected kit).
 
 ---
 
 ## 📦 6. Change Log & Refinement History
 * **2026-12-29:** Drafted from `pickup.md` ("Installer and packaging script") after P-4 landed.
 * **2026-12-29:** Aligned with `agent-planning-kit` P-263 system install layout (`/usr/local/share/aapp-loop`, `/usr/local/bin/aapp-loop` symlink, `AAPP_SYSTEM_PREFIX`, atomic rename-in, `aapp` installed check) and added Question 4 regarding `aapp develop` / home installs.
+* **2026-12-29:** Resolved Questions 1–4: Perl 5.26+, `/usr/local/share/aapp-loop` + `/usr/local/bin/aapp-loop` symlink, safe `uninstall` (keeps users/configs/logs), and refuse missing system kit by default with `allow-dev-kit` override.
