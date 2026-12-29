@@ -9,7 +9,7 @@
 * **Status:** ⚡ In Development
 * **Base:** `ff5122a` (develop)
 * **Worktree:** .workspace/P4 (plan/P4-agent-user-isolation)
-* **Commits:** `9c43c44`
+* **Commits:** `6e007db`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
