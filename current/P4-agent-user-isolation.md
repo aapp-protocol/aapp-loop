@@ -1,10 +1,10 @@
 # 🗺️ Plan P-4: Agent User Isolation
 * **Created:** 2026-12-29
 * **Last Refined:** 2026-12-29
-* **Target Issue:** #[Issue ID] *(`aapp draft <slug> issue <num>` writes the issue ID here and links this plan in the issue's `Target Plan / Fix` cell — the issue stays open until the fix ships)*
+* **Target Issue:** none
 * **Plan ID:** P-4
-* **Changelog:** Changed: Agent User Isolation
-* **Commit Mode:** microcommits
+* **Changelog:** Added: Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper
+* **Commit Mode:** atomic
 * **Changelog Mode:** plan
 * **Status:** 🟣 Under Review
 * **Base:** none
@@ -15,68 +15,100 @@
 ---
 
 ## 1. Context & Architectural Goal
-*Provide a concise summary of WHAT is being built, WHY it is being designed this way, and key technical constraints.*
+Currently `aapp-loop` and the spawned vendor CLIs (`agy`, `claude`) run as the same OS user. Even though **P-3** moved configs to `<sys_conf_dir>` and runtime logs/state to `<log-root>/<repo-id>/`, an agent process running as the same user can still read the loop's signing key, invoke `passphrase_cmd`, or edit its own resume cursor (`state/<item-id>.json`).
+
+This plan isolates three boundaries using **pure Unix users and core Perl 5.26+** (zero containers, bubblewrap, or extra dependencies):
+1. **Human user:** untouched; installs/edits `/etc/aapp/loop.conf` via `sudo` and reviews landed work.
+2. **`aapp-loop` (controller):** owns the signing key (`0600`), `passphrase_cmd`, and `<log-root>/<repo-id>/` (`0700`).
+3. **`aapp-agent` (worker):** separate unprivileged OS user with its own minimal `$HOME` holding only `agy`/`claude` login tokens — no access to the human user's `$HOME`, the signing key, `passphrase_cmd`, or `state/<item-id>.json`.
+
+Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes a narrow local Unix domain socket (`IO::Socket::UNIX`, core Perl) that signs git payloads on behalf of `aapp-agent`, so the private key never leaves `aapp-loop`.
 
 ---
 
 ## 2. Technical Blueprint
-*Detailed technical architecture, interfaces, data models, or algorithms written for both human and agent understanding.*
+
+### A. Optional `[isolation]` Config Section (`AAPP::Loop::Config`)
+- `agent_user = <username>` — optional OS user to run vendor CLI turns under. When unset, existing single-user behavior remains for local dev/trials.
+- `agent_group = <group>` — optional group shared between `aapp-loop` and `agent_user` for the socket and worktree.
+- `max_signs_per_turn = <n>` — optional cap on signing requests accepted per turn (default e.g. `20`; see Question 2).
+- Reject `agent_user = root` or UID `0` (fail closed).
+
+### B. Narrow Local Signing Socket (`AAPP::Loop::SignProxy` + `libexec/sign-client`)
+- Uses core Perl `IO::Socket::UNIX` (no extra CPAN or OS packages).
+- Before spawning a vendor CLI turn with `agent_user` set:
+  - Create a short-lived socket directory (`chmod 0750`, owned by loop user / shared group) and socket (`chmod 0660`).
+  - Listen for simple length-prefixed sign requests (max payload size e.g. 64 KiB, only `ssh` or `openpgp` detach-sign of a git commit/tag object, never arbitrary commands or key export).
+  - Serve requests only for the duration of the turn (bounded by `max_signs_per_turn`), then close and unlink the socket and directory on turn exit or `INT`/`TERM`.
+- `aapp-agent` receives **no** private key path, **no** `AAPP_LOOP_PASSPHRASE_CMD`, and **no** `SSH_AUTH_SOCK`. Instead, its `GIT_CONFIG_COUNT` points `gpg.ssh.program` (for SSH) or `gpg.program` (for OpenPGP) to `libexec/sign-client` with `AAPP_LOOP_SIGN_SOCK=<sock-path>`.
+- `libexec/sign-client` connects to `AAPP_LOOP_SIGN_SOCK`, sends the git payload to sign, and writes the returned signature to stdout/file exactly as `git` expects.
+
+### C. Running Vendor CLIs as `agent_user` (`AAPP::Loop::Runner`)
+- Spawn mechanism decided in Question 1 (`sudo -n -u <agent_user>` vs direct UID/GID drop when started as root).
+- Strip sensitive environment variables (`AAPP_LOOP_PASSPHRASE_CMD`, `AAPP_LOOP_PASSPHRASE_BIN`, `SSH_AUTH_SOCK`, `SSH_ASKPASS`, `GPG_AGENT_INFO`) from the agent turn environment.
+- Set `HOME` and `XDG_*` to `agent_user`'s own minimal home directory so vendor CLI tokens resolve cleanly without touching the caller's `$HOME`.
+
+### D. Tests & Docs
+- Unit tests in `t/loop_sign_proxy.t` verifying:
+  - Round-trip SSH signature via Unix socket + `libexec/sign-client` without exposing the private key path to the client process.
+  - Payload size cap rejection and `max_signs_per_turn` enforcement.
+  - Socket cleanup on close.
+  - Rejecting `agent_user = root` in `Config.pm` and verifying secret env vars are stripped.
+- Document the two-user setup (`useradd`, permissions, `/etc/aapp/loop.conf` `[isolation]`, and signing-proxy model) in `README.md` and `ARCHITECTURE.md`.
 
 ### 🔄 Migration & Compatibility Strategy
-- **Compatibility Mode**: `Clean Break` (Default) | `Backwards Compatible`
+- **Compatibility Mode**: `Clean Break`
 - **Fallback Inventory**: `None (Clean Break)`
-  *If Backwards Compatible, list every legacy alias, schema shim, or fallback retained, along with its explicit deprecation/retirement date. Unlisted fallbacks are forbidden.*
 
 ---
 
 ## 🔨 3. Implementation Steps & Execution Checklist
-*Phased progression checklist. Mark tasks completed (`[x]`) as you progress so any interrupted or resumed session knows exactly where to pick up. A task given up is closed by a deviation (`aapp amend deviation <id> task <n.m> "<reason>"`, written `[-]`); `aapp done` refuses open tasks.*
 
-### Phase 1: Foundation & Setup
-- [ ] Task 1.1: ...
-- [ ] Task 1.2: ...
+### Phase 1: Config & Sign Proxy
+- [ ] Task 1.1: Add `[isolation]` config keys (`agent_user`, `agent_group`, `max_signs_per_turn`) and fail-closed validation (reject `root`/UID 0) in `lib/AAPP/Loop/Config.pm`.
+- [ ] Task 1.2: Add `lib/AAPP/Loop/SignProxy.pm` (Unix domain socket signer using core `IO::Socket::UNIX` with payload-size and per-turn request caps) and `libexec/sign-client` (thin client invoked by `git`).
 
-### Phase 2: Core Implementation
-- [ ] Task 2.1: ...
-- [ ] Task 2.2: ...
+### Phase 2: Turn Isolation & Wiring
+- [ ] Task 2.1: Update `lib/AAPP/Loop/Signing.pm` to build the proxy `GIT_CONFIG_COUNT` env (stripping key/passphrase vars) when isolation is enabled.
+- [ ] Task 2.2: Update `lib/AAPP/Loop/Runner.pm` and `lib/AAPP/Loop.pm` to start/stop `SignProxy` per turn, strip secret env vars, and launch vendor CLIs as `agent_user`.
 
 ### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Run automated test suites and verify edge cases.
-- [ ] Task 3.2: Update user-facing documentation per `.agents/PROJECT.MD` (`MANUAL.md`, `README.md`, or `docs/`) if CLI verbs, configuration, or workflows were introduced or changed.
-- [ ] Task 3.3: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md` if new modules, commands, or interface contracts were introduced.
-- [ ] Task 3.4: Verify `CHANGELOG.md` updates and run syntax/build checks.
-- [ ] Task 3.5: Log every finding outside the Target Files as an issue (`aapp issue log`); none stays in chat only.
-
-*A group's last member adds `### Clean-up`: one task per leftover a member logged, naming its deviation (`P-<n>` DEV-<k>).*
+- [ ] Task 3.1: Add `t/loop_sign_proxy.t` covering round-trip signing via socket, size/count caps, socket cleanup, and env stripping; update `t/loop_config.t` for `[isolation]` validation; run `prove -lr t/`.
+- [ ] Task 3.2: Document two-user isolation, `[isolation]` config keys, and the signing proxy in `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md`.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
-*Defines exactly what files may be modified or created. Serves as a strict boundary wall for execution.*
 
 ### 📂 Target Files (Modifications & Additions)
-> **Rule for Execution Agent:** You are strictly forbidden from modifying any files outside of this explicit list without prior human approval.
->
-> **Authoring rule:** the **first** `backticked path` on a line is the target. Everything after it is prose — the pre-commit hook ignores it, so naming another file in a description does *not* grant access to it. To add a second file, give it its own line. (`NEW FILE` and similar markers are skipped, so the path after them is used.)
-- [ ] `src/path/to/file.ext` -> Description of specific modification.
-- [ ] `NEW FILE` -> `src/path/to/new_file.ext` -> Purpose of the new component.
+- [ ] `lib/AAPP/Loop/Config.pm` -> Optional `[isolation]` section validation and preservation in `propose()`.
+- [ ] `NEW FILE` -> `lib/AAPP/Loop/SignProxy.pm` -> Core Perl `IO::Socket::UNIX` per-turn signing server.
+- [ ] `NEW FILE` -> `libexec/sign-client` -> Thin `git` signing helper talking to `AAPP_LOOP_SIGN_SOCK`.
+- [ ] `lib/AAPP/Loop/Signing.pm` -> Proxy env builder for isolated agent turns (zero private key / passphrase exposure).
+- [ ] `lib/AAPP/Loop/Runner.pm` -> Run isolated command as `agent_user` with minimal env.
+- [ ] `lib/AAPP/Loop.pm` -> Manage `SignProxy` lifecycle around each turn.
+- [ ] `NEW FILE` -> `t/loop_sign_proxy.t` -> Unit tests for signing proxy, caps, cleanup, and env stripping.
+- [ ] `t/loop_config.t` -> Validation tests for `[isolation]`.
+- [ ] `README.md` -> Document `[isolation]` and dedicated two-user setup.
+- [ ] `ARCHITECTURE.md` -> Document the signing-proxy boundary and threat model.
+- [ ] `.agents/CODEMAP.md` -> Register `SignProxy.pm` and `libexec/sign-client`.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `src/core/critical_module.ext` -> Core module is frozen; do not refactor.
-- [ ] `src/auth/` -> Authentication flow must remain completely isolated.
+- [ ] `lib/AAPP/Loop/State.pm` -> External log/state layout from P-3 unchanged.
+- [ ] `lib/AAPP/Loop/Vendor/` -> Vendor adapters unchanged.
+- [ ] `scripts/live-trial` -> Trial helper unchanged.
 
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-*Use this section ONLY for genuine, unresolved decisions requiring human input. Write `*(None — design is fully specified)*` only when a plan has no open questions at draft time.*
-*Do NOT invent already-decided questions or answer questions yourself.*
-*Once the developer answers a question, do NOT delete it — check it off and record the decision taken (`* [x] **Question N:** ... — **Decision:** <decision taken>`) so the decision trail stays in the plan.*
-* [ ] **Question 1:** [Describe genuine ambiguity or fork in the road requiring human decision]
+* [ ] **Question 1:** How should `Runner.pm` switch to `agent_user`?
+  - Option A: `sudo -n -u <agent_user>` (works when `aapp-loop` runs as unprivileged `aapp-loop` user with a narrow `/etc/sudoers.d/aapp-loop` rule).
+  - Option B: Core Perl UID/GID drop (`POSIX::setgid` / `POSIX::setuid`) when `aapp-loop` starts as root and drops privileges.
+  - Option C: Support `sudo -n -u` by default (never requiring `aapp-loop` itself to run as root).
+* [ ] **Question 2:** What default cap fits `max_signs_per_turn`? (e.g. `20` signing calls per turn, max payload `64 KiB`.)
+* [ ] **Question 3:** Should **reviewer / request turns** also run through `SignProxy`, or only **implementer turns** (since reviewers only read/report JSON and never commit)?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
-*Tracks how the plan evolved across sessions.*
-* **2026-12-29:** Plan initialized from `pickup.md`.
-* **2026-12-29:** Refined blast radius and locked module boundaries.
-
+* **2026-12-29:** Digested from `pickup.md` ("Dedicated OS user and agent isolation") using pure Unix two-user split and a narrow local `IO::Socket::UNIX` signing helper.
