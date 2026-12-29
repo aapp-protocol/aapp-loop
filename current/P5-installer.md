@@ -15,35 +15,39 @@
 ---
 
 ## 1. Context & Architectural Goal
-With **P-3** (external log dir + 3-tier `loop.conf` under `<sys_conf_dir>`) and **P-4** (`sudo -n -H -u <agent_user>` two-user isolation + `SignProxy`) landed, setting up a host manually requires multiple error-prone root commands: creating `aapp-loop` and `aapp-agent` users, creating the shared group, installing `aapp-loop` + `lib/` + `libexec/` + `templates/`, installing `/etc/aapp/loop.conf` root-owned `0644`, writing `/etc/sudoers.d/aapp-loop` (`!use_pty`), and creating `/var/log/aapp-loop/`.
+With **P-3** (external log dir + 3-tier `loop.conf` under `<sys_conf_dir>`) and **P-4** (`sudo -n -H -u <agent_user>` two-user isolation + `SignProxy`) landed, setting up a host manually requires multiple error-prone root commands: creating `aapp-loop` and `aapp-agent` users, creating the shared group, installing `aapp-loop` + `lib/` + `libexec/` + `templates/`, installing `/etc/aapp/loop.conf` root-owned `0644`, writing `/etc/sudoers.d/aapp-loop` (`!use_pty`), and creating `/var/log/aapp/loop/`.
 
-This plan adds a single, idempotent, zero-dependency installer (`scripts/install`) with a `dry-run` mode and a `uninstall` subcommand (or minimal `install` + `dry-run` — see Question 2).
+This plan adds a single, idempotent, zero-dependency local installer (`scripts/install`) with a `dry-run` mode and a safe `uninstall` subcommand, and fixes the symlink and kit/log-root resolution paths required for a system install.
 
 ---
 
 ## 2. Technical Blueprint
-- **Single self-contained script:** `scripts/install` (core Perl 5.26+ or POSIX sh — see Question 1), mode `0755`.
+- **Single self-contained script:** `scripts/install` (core Perl 5.26+), mode `0755`. Runs from an extracted release tarball or local checkout (no network fetching or tarball extraction under root; `README.md` documents the unprivileged fetch + `sha256` verify + extract snippet before running `sudo scripts/install`).
 - **Synced with `agent-planning-kit` P-263 system install layout:**
   - Respects `AAPP_SYSTEM_PREFIX` (default `/usr/local`) so tests can run against a throwaway prefix.
-  - Installs into `<system_prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`, owned by `<loop_user>`, world-readable, owner-writable only — never writable by `<agent_user>`) with a symlink at `<system_prefix>/bin/aapp-loop` (default `/usr/local/bin/aapp-loop`), matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp`.
-  - Checks that `aapp` is installed before proceeding: prefers system kit at `<system_prefix>/share/aapp-kit`; **refuses by default** if only a `develop` checkout or home install is found, unless explicit `allow-dev-kit` is passed (which prints a warning naming the kit path). `dry-run` always reports the detected kit.
+  - Installs into `<system_prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`), owned by **`root:root`** (`0755` directories and executables, `0644` regular files — never writable by `<loop_user>` or `<agent_user>`) with a symlink at `<system_prefix>/bin/aapp-loop` (default `/usr/local/bin/aapp-loop`), matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp`.
+  - Checks that `aapp` is installed before proceeding: prefers system kit at `<system_prefix>/share/aapp-kit` (using `AAPP::Loop::Kit::is_kit` criteria: `templates/pre-commit`, `templates/seeds/AGENTS.md`, `lib/AAPP/Runner.pm`); **refuses by default** if only a `develop` checkout or home install is found, unless explicit `allow-dev-kit` is passed (which prints a warning naming the kit path). `dry-run` always reports the detected kit.
   - Atomic replace matching P-263: stage into a sibling directory, verify no symlinks and strip setuid/setgid/foreign write bits, rename old aside, rename new in, roll back on failure.
-  - **Source mode:** defaults to the local checkout (works offline and before the first release tag). Optional `from <url-or-path>` fetches a release tarball via `curl` (falling back to `wget`) or reads a local `.tar.gz`, verifies optional `sha256 <hex>` via core `Digest::SHA` (failing closed on mismatch), extracts with `tar -xzf` into the staging directory, and runs the same symlink/permission checks before atomic swap.
-- **Subcommands (bare tokens):**
-  - `install [from <url-or-path>] [sha256 <hex>] [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]`
-  - `uninstall [prefix <dir>] [dry-run]` — removes `<prefix>/share/aapp-loop`, `<prefix>/bin/aapp-loop` (only if it symlinks into `<prefix>/share/aapp-loop`), and `/etc/sudoers.d/aapp-loop`, while **leaving users, `<sysconf>/loop.conf`, `<sysconf>/loop/`, and `<logroot>` intact** for safety.
+- **Runtime path fixes for system install:**
+  - **`aapp-loop` & `lib/AAPP/Loop.pm`:** Fix `$BASE_DIR` resolution from `Cwd::realpath( File::Basename::dirname($0) )` to `File::Basename::dirname( Cwd::realpath($0) )` so running via `/usr/local/bin/aapp-loop -> /usr/local/share/aapp-loop/aapp-loop` resolves `lib/`, `libexec/`, and `templates/` under `/usr/local/share/aapp-loop`.
+  - **`lib/AAPP/Loop/Kit.pm`:** Update `find_kit()` so a P-263 system kit (`<AAPP_SYSTEM_PREFIX>/share/aapp-kit` or `dirname(realpath($aapp))`) takes precedence over a stale home kit (`$XDG_DATA_HOME/aapp-kit` / `~/.local/share/aapp-kit`).
+  - **`lib/AAPP/Loop/State.pm`:** Align UID-0 default log root from `/var/log/aapp-loop` to `/var/log/aapp/loop`, matching `/etc/aapp/loop` and `~/.local/state/aapp/loop`.
+- **Subcommands (bare tokens; `install` is the default when omitted):**
+  - `[install] [prefix <dir>] [sysconf <dir>] [logroot <dir>] [sudoers <path>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]`
+  - `uninstall [prefix <dir>] [sudoers <path>] [dry-run]` — removes `<prefix>/share/aapp-loop`, `<prefix>/bin/aapp-loop` (only if it symlinks into `<prefix>/share/aapp-loop`), and `<sudoers>` (default `/etc/sudoers.d/aapp-loop`), while **leaving users, `<sysconf>/loop.conf`, `<sysconf>/loop/`, and `<logroot>` intact** for safety.
+  - Defaults: `prefix` = `$ENV{AAPP_SYSTEM_PREFIX} || '/usr/local'`; `sysconf` = `$ENV{AAPP_SYS_CONF_DIR} || '/etc/aapp'`; `logroot` = `/var/log/aapp/loop`; `sudoers` = `/etc/sudoers.d/aapp-loop`; `loop_user` = `aapp-loop`; `agent_user` = `aapp-agent`; `agent_group` = `aapp-loop`.
   - `dry-run` prints every action it would take without requiring root or modifying the host.
 - **Idempotent steps performed by `install`:**
   1. Require UID 0 (unless `dry-run` is passed).
   2. Check that `aapp` is installed (require `<prefix>/share/aapp-kit` by default; `allow-dev-kit` allows home/`develop` kit with a warning).
-  3. Create system group (`agent_group`, default `aapp-loop`) and system users (`loop_user`, default `aapp-loop`; `agent_user`, default `aapp-agent`) with minimal home dirs if missing (never overwriting existing accounts).
-  4. Stage and atomically install `aapp-loop` (`0755`), `lib/`, `libexec/` (`0755` executables), and `templates/` under `<prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`), symlinking `<prefix>/bin/aapp-loop` → `<prefix>/share/aapp-loop/aapp-loop`.
-  5. Install starter `templates/loop/loop.conf.example` to `<sysconf>/loop.conf` (root-owned, `0644`) **only if absent** (never overwrites an existing operator config).
-  6. Create `<sysconf>/loop/` (`0755`, root-owned) for per-repo configs.
-  7. Write `/etc/sudoers.d/aapp-loop` (`0440`, root-owned) with `Defaults:<loop_user> !use_pty` and narrow rules allowing `/usr/bin/env` and `/bin/kill` as `<agent_user>`; validate with `visudo -cf` before finalizing (failing closed if invalid).
-  8. Create `<logroot>` (default `/var/log/aapp-loop`, owned by `<loop_user>:<agent_group>`, mode `0750`).
-- **Tests:** `t/installer.t` runs `scripts/install dry-run` (no root required) and verifies the exact plan of users, permissions, sudoers rule (`!use_pty`, `/usr/bin/env`, `/bin/kill`, no `sudo -E`), and that existing `loop.conf` is never clobbered.
-- **Docs:** Add an **Installation** section to `README.md` showing `sudo scripts/install dry-run` and `sudo scripts/install`.
+  3. Create system group (`agent_group`, default `aapp-loop`) and system users (`loop_user`, default `aapp-loop`; `agent_user`, default `aapp-agent`) with minimal home dirs if missing (never overwriting existing accounts), ensuring **both** `<loop_user>` and `<agent_user>` are members of `<agent_group>` (required for `SignProxy` socket and shared worktree group permissions). Fail closed with a clear message if `useradd`/`groupadd` are unavailable and accounts do not already exist.
+  4. Stage and atomically install `aapp-loop` (`0755`), `lib/` (`0644`), `libexec/` (`0755` executables), and `templates/` (`0644`) under `<prefix>/share/aapp-loop` owned by `root:root`, symlinking `<prefix>/bin/aapp-loop` → `<prefix>/share/aapp-loop/aapp-loop`.
+  5. Install starter `templates/loop/loop.conf.example` to `<sysconf>/loop.conf` (root-owned, `0644`) **only if absent** (never overwrites an existing operator config), writing `[logs]\ndir = <logroot>` into the freshly seeded config so unprivileged `<loop_user>` writes logs under `<logroot>`.
+  6. Create `<sysconf>/loop/` (`0755`, `root:root`) for per-repo configs.
+  7. Write `<sudoers>` (default `/etc/sudoers.d/aapp-loop`, `0440`, `root:root`) with `Defaults:<loop_user> !use_pty` and narrow `NOPASSWD:` rules allowing `/usr/bin/env` and `/bin/kill` as `<agent_user>` (no `sudo -E`); validate with `visudo -cf` (searching `/usr/sbin/visudo`, `/sbin/visudo`, and `PATH`) before finalizing (failing closed if invalid or missing).
+  8. Create parent `/var/log/aapp` (`0755`, `root:root`, when `<logroot>` is under `/var/log/aapp`) and `<logroot>` (default `/var/log/aapp/loop`, owned by `<loop_user>:<loop_user>`, mode `0700` so `<agent_user>` has zero access to `state/` or logs).
+- **Tests:** `t/installer.t` tests argument parsing (including default `install` subcommand and `sudoers` / `AAPP_SYS_CONF_DIR` / `AAPP_SYSTEM_PREFIX`), `dry-run` output (users, group membership, `root:root` install ownership, `0700` logroot, `NOPASSWD:` + `!use_pty` + `/usr/bin/env` + `/bin/kill`, `uninstall` plan), kit check (`allow-dev-kit`), non-root refusal without `dry-run`, `aapp-loop` symlink invocation, `Kit::find_kit` system-kit-first precedence, and `State::default_log_root` (`/var/log/aapp/loop`).
+- **Docs:** Add an **Installation** section to `README.md` showing the unprivileged release fetch + `sha256` verification + tarball extract snippet, followed by `sudo scripts/install dry-run` and `sudo scripts/install`, and update the `[logs]` default path reference (`/var/log/aapp/loop`).
 
 ### 🔄 Migration & Compatibility Strategy
 - **Compatibility Mode**: `Clean Break`
@@ -53,26 +57,30 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 
 ## 🔨 3. Implementation Steps & Execution Checklist
 
-### Phase 1: Installer Script
-- [ ] Task 1.1: Create `scripts/install` (Perl 5.26+, executable `0755`) implementing idempotent `install` (local checkout or optional `from <url-or-path>` tarball with `sha256` verification via core `Digest::SHA`, `curl`/`wget` fetch, `tar -xzf` extract), safe `uninstall` (keeping users/configs/logs), and `dry-run` with bare-token options, P-263 kit check (`allow-dev-kit`), user/group creation, atomic staged install to `<prefix>/share/aapp-loop` + `<prefix>/bin/aapp-loop` symlink, non-clobbering `loop.conf`, `visudo -cf` validated sudoers rule (`!use_pty`), and log dir setup.
+### Phase 1: Runtime Path Fixes & Installer Script
+- [ ] Task 1.1: Fix symlink base-dir resolution in `aapp-loop` and `lib/AAPP/Loop.pm` (`dirname(realpath($0))`), update `lib/AAPP/Loop/Kit.pm` (`find_kit` system-kit-first order), and update `lib/AAPP/Loop/State.pm` (`default_log_root` to `/var/log/aapp/loop`).
+- [ ] Task 1.2: Create `scripts/install` (Perl 5.26+, executable `0755`) implementing idempotent local `[install]` and safe `uninstall` (keeping users/configs/logs) with `dry-run`, bare-token options (`prefix`, `sysconf`, `logroot`, `sudoers`, `loop_user`, `agent_user`, `agent_group`, `allow-dev-kit`, `dry-run`), `AAPP_SYSTEM_PREFIX` / `AAPP_SYS_CONF_DIR` defaults, P-263 kit check, user/group creation with shared `<agent_group>` membership, atomic staged `root:root` install to `<prefix>/share/aapp-loop` + `<prefix>/bin/aapp-loop` symlink, non-clobbering `loop.conf` seeded with `[logs].dir`, `visudo -cf` validated `NOPASSWD:` sudoers rule (`!use_pty`), and `0700 <loop_user>:<loop_user>` log dir under `/var/log/aapp/loop`.
 
 ### Phase 2: Verification & Documentation
-- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, permissions, `!use_pty`, `/usr/bin/env`, `/bin/kill`, `uninstall` plan), local `.tar.gz` `from`/`sha256` verification (valid + mismatch fail-closed), kit check (`allow-dev-kit`), and non-root refusal without `dry-run`; run `prove -lr t/`.
-- [ ] Task 2.2: Add the **Installation** section to `README.md` and update `.agents/CODEMAP.md`.
+- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, group membership, `root:root` install, `0700` logroot, `NOPASSWD:` / `!use_pty` / `/usr/bin/env` / `/bin/kill`, `uninstall` plan), kit check (`allow-dev-kit`), non-root refusal without `dry-run`, `aapp-loop` symlink invocation, `Kit::find_kit` system-kit-first precedence, and `State::default_log_root`; run `prove -lr t/`.
+- [ ] Task 2.2: Add the **Installation** section (including fetch + `sha256` verify + extract snippet and `sudo scripts/install [dry-run]`) and `/var/log/aapp/loop` update to `README.md`, and update `.agents/CODEMAP.md`.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
 
 ### 📂 Target Files (Modifications & Additions)
-- [ ] `NEW FILE` -> `scripts/install` -> Idempotent host installer with `dry-run` mode (users, group, binary/lib/libexec/templates, `loop.conf`, sudoers, log dir).
-- [ ] `NEW FILE` -> `t/installer.t` -> Unit tests for installer arg parsing, `dry-run` plan, and non-root refusal.
-- [ ] `README.md` -> Document `scripts/install` and `dry-run`.
-- [ ] `.agents/CODEMAP.md` -> Register `scripts/install`.
+- [ ] `NEW FILE` -> `scripts/install` -> Idempotent local host installer and safe uninstaller with `dry-run` mode.
+- [ ] `NEW FILE` -> `t/installer.t` -> Unit tests for installer, symlink invocation, system-kit precedence, and default log root.
+- [ ] `aapp-loop` -> Resolve `$BASE_DIR` through symlink (`dirname(realpath($0))`).
+- [ ] `lib/AAPP/Loop.pm` -> Resolve fallback `$base_dir` through symlink (`dirname(realpath($0))`).
+- [ ] `lib/AAPP/Loop/Kit.pm` -> Prefer P-263 system kit over stale home kit in `find_kit()`.
+- [ ] `lib/AAPP/Loop/State.pm` -> Align UID-0 `default_log_root()` to `/var/log/aapp/loop`.
+- [ ] `README.md` -> Document release fetch/verify/extract snippet, `scripts/install`, `dry-run`, and `/var/log/aapp/loop`.
+- [ ] `.agents/CODEMAP.md` -> Register `scripts/install` and updated log/kit defaults.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `lib/AAPP/` -> No changes to runtime modules.
-- [ ] `aapp-loop` -> No changes to the main CLI executable.
+- [ ] `lib/AAPP/Loop/Config.pm`, `lib/AAPP/Loop/Runner.pm`, `lib/AAPP/Loop/Signing.pm`, `lib/AAPP/Loop/SignProxy.pm`, `lib/AAPP/Loop/Item.pm`, `lib/AAPP/Loop/Vendor.pm` -> No changes to other runtime modules.
 - [ ] `scripts/live-trial` -> Trial helper unchanged.
 
 ---
@@ -90,3 +98,4 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 * **2026-12-29:** Aligned with `agent-planning-kit` P-263 system install layout (`/usr/local/share/aapp-loop`, `/usr/local/bin/aapp-loop` symlink, `AAPP_SYSTEM_PREFIX`, atomic rename-in, `aapp` installed check) and added Question 4 regarding `aapp develop` / home installs.
 * **2026-12-29:** Resolved Questions 1–4: Perl 5.26+, `/usr/local/share/aapp-loop` + `/usr/local/bin/aapp-loop` symlink, safe `uninstall` (keeps users/configs/logs), and refuse missing system kit by default with `allow-dev-kit` override.
 * **2026-12-29:** Added optional `from <url-or-path>` and `sha256 <hex>` release-tarball support (`curl`/`wget`, core `Digest::SHA`, `tar -xzf`) feeding the same P-263 staged atomic install.
+* **2026-12-29:** Applied design review decisions (D1–D6): dropped `from`/`sha256` from `scripts/install` in favor of a `README.md` fetch/verify/extract snippet; added `aapp-loop`, `lib/AAPP/Loop.pm` (symlink resolution), `lib/AAPP/Loop/Kit.pm` (system-kit-first), and `lib/AAPP/Loop/State.pm` (`/var/log/aapp/loop`) to Target Files; changed `<prefix>/share/aapp-loop` to `root:root` and `<logroot>` to `0700 <loop_user>:<loop_user>` under `/var/log/aapp/loop` with `[logs].dir` seeded on fresh `loop.conf`; tightened group membership, `NOPASSWD:` sudoers, `sudoers <path>`, `AAPP_SYS_CONF_DIR`, and default `install` subcommand.
