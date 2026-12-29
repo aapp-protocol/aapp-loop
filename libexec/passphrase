@@ -1,0 +1,34 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+use v5.26;
+
+use File::Spec ();
+
+# Usage     : libexec/passphrase
+# Purpose   : Runs AAPP_LOOP_PASSPHRASE_CMD (as words, without a shell) and prints its first line.
+#             Exits non-zero if unset, failed or empty. Also usable as SSH_ASKPASS.
+my $cmd_line = $ENV{AAPP_LOOP_PASSPHRASE_CMD} // '';
+exit 1 if $cmd_line eq '';
+
+my @words = split( /\s+/, $cmd_line );
+shift @words while @words && $words[0] eq '';
+exit 1 unless @words;
+
+my $pid = open( my $fh, '-|' );
+exit 1 unless defined $pid;
+if ( $pid == 0 ) {
+    open( STDIN,  '<', '/dev/null' );
+    open( STDERR, '>', '/dev/null' );
+    exec { $words[0] } @words;
+    exit 127;
+}
+my $line = <$fh>;
+close($fh);
+exit 1 if $? != 0;
+exit 1 if !defined $line;
+$line =~ s/\r?\n\z//;
+exit 1 if $line eq '';
+print "$line\n";
+exit 0;

@@ -11,13 +11,12 @@
   * **Results, Not Reports:** The loop's own test run, the commit and a valid verdict decide, never an agent's word.
   * **Bounded and Safe to Stop:** Rounds, tries and items are limited; an interrupted item keeps its worktree and can be taken up again.
   * **Core Perl First:** Perl core modules, and the kit's code loaded, never copied.
-* **State:** No code yet; the first design is in `.plans/current/`.
 
 ---
 
 ## ⚙️ 2. Technology Stack & Runtime
-* **Core Language Runtime:** Perl 5.26 or later.
-* **The kit:** loaded at run time, from the `aapp` on `PATH` or from `kit <path>`; its verbs run as `aapp` subprocesses.
+* **Core Language Runtime:** Perl 5.26 or later (core modules only).
+* **The kit:** loaded at run time, from the `aapp` on `PATH` or from `kit <path>`; its verbs run as `aapp` subprocesses, and its document parsers (`AAPP::Doc::Plan`, `AAPP::Doc::Head`) are reused directly.
 * **Agents:** the vendor CLIs `agy` and `claude`, installed and signed in by a person.
 * **Dependencies:** Perl core modules, and Git. The rule for others is in `.agents/PROJECT.MD` §3.
 
@@ -25,32 +24,105 @@
 
 ## 📂 3. Global Structural Mapping
 ```text
-├── README.md          # What the tool is and how to run it
-├── .plans/             # Isolated planning worktree (mounted on orphan branch)
-│   ├── current/       # Active RFC blueprints
-│   ├── done/          # Completed blueprints & master ledger (000-archive-ledger.md)
-│   ├── pickup.md      # Fast agent scratchpad for active context
-│   ├── ISSUES.md      # Canonical defect audit trail & triage ledger
-│   └── issues_road_map.md # Work queue: plan blockers and issues queued for work
-├── .agents/            # Agent behavioral contracts & codemap worktree
-│   ├── AGENTS.md      # Agent behavioral contracts & protocol rules
-│   ├── CODEMAP.md     # Module ownership and interface registry
-│   ├── PROJECT.MD     # Project rules: style, dependencies, errors, testing
-│   ├── claude/        # Canonical Claude Code configuration (settings.json)
-│   └── skills/        # Universal AAPP skills (aapp-*/SKILL.md)
-├── .claude/            # Gitignored Claude Code bridge (symlinked to .agents/)
-├── .githooks/          # Blast radius enforcement worktree
-│   ├── pre-commit     # Master runner (project-owned)
-│   └── aapp-pre-commit # Managed blast radius engine
-├── CHANGELOG.md       # Public release notes & keep-a-changelog ledger
-└── ARCHITECTURE.md    # High-level architecture and invariants
+├── aapp-loop                      # Executable entry point
+├── lib/AAPP/
+│   ├── Loop.pm                    # CLI parsing, pre-flight, queue loop, rounds and tries
+│   └── Loop/
+│       ├── Kit.pm                 # Locates and loads the AAPP kit
+│       ├── Config.pm              # Reads, validates and proposes loop.conf
+│       ├── Runner.pm              # Starts, monitors and stops CLI subprocesses
+│       ├── Signing.pm             # GIT_CONFIG_COUNT signing env and test signature
+│       ├── State.pm               # Local events.jsonl, item state, turn logs, summary
+│       ├── Item.pm                # Prompts, gate A/B, verdict/request checks, AAPP::Doc::Plan bridge
+│       ├── Vendor.pm              # Vendor lookup and account-error matching
+│       └── Vendor/
+│           ├── Antigravity.pm     # agy CLI adapter (stdin text mode, stream-json)
+│           └── Claude.pm          # claude CLI adapter (stream-json, unifiedWindows quota)
+├── libexec/
+│   ├── gpg-sign                   # Non-interactive gpg signing wrapper
+│   └── passphrase                 # Prints first line of passphrase_cmd (also SSH_ASKPASS)
+├── templates/loop/
+│   ├── implementer.md             # Fixed implementer prompt instructions
+│   └── reviewer.md                # Fixed implementation reviewer prompt instructions
+├── t/
+│   ├── loop.t                     # CLI, State, Item, gates, queue, templates and handoff tests
+│   ├── loop_config.t              # Kit discovery and loop.conf validation tests
+│   ├── loop_runner.t              # Subprocess, quoting, large stdin, UTF-8 split and stop tests
+│   ├── loop_signing.t             # SSH signing and passphrase_cmd tests
+│   └── loop_vendor.t              # Vendor command-building and output parsing tests
+├── README.md                      # User and operator guide
+├── CHANGELOG.md                   # Public release notes & keep-a-changelog ledger
+├── ARCHITECTURE.md                # High-level architecture and invariants
+├── .plans/                        # Isolated planning worktree (mounted on orphan branch)
+├── .agents/                       # Agent behavioral contracts & codemap worktree
+├── .claude/                       # Gitignored Claude Code bridge (symlinked to .agents/)
+└── .githooks/                     # Blast radius enforcement worktree
 ```
-The code follows the standard Perl module layout: the executable at the top, `lib/`, `t/`, and the prompts in `templates/`.
 
 ---
 
-## 🚦 4. Invariant Architectural Rules
-1. **Zero Reinvention:** Always check `CODEMAP.md` before creating helper functions.
+## 🔄 4. How It Works Under the Hood
+
+### Execution Lifecycle
+```text
+CLI args -> Pre-flight -> Collect queue (issues before plans for `all`)
+                              │
+                              ▼
+                    For each item (up to max_items / limit):
+                      1. Quota check (fresh agy usage per model group; claude cache)
+                      2. Pre-start check (skip dirty .agents targets; skip unnamed active plans)
+                      3. Start/resume worktree (`aapp plan start` / `aapp issue fix`)
+                      4. Resolve base_commit (`AAPP::Doc::Plan->base()` or merge-base)
+                      5. Round loop (1 .. max_rounds):
+                           ├─ Implementer turn (1 .. max_tries, test_signature before each)
+                           │    ├─ `NEEDS PERSON:` -> stop item as `blocked`
+                           │    ├─ Plan `BLOCKED` by hotfix -> stop item as `blocked`
+                           │    ├─ Pending amendment requests -> Request turn (no round used,
+                           │    │    capped by max_request_turns; heading -> `blocked`)
+                           │    └─ `AGENTS READY:` -> commit .agents target files, tick §3 tasks
+                           ├─ Gate A (loop-owned checks):
+                           │    ├─ Commit recorded (and beyond base for issues)
+                           │    ├─ Clean worktree, no dirty .agents target files
+                           │    ├─ Plan is Implemented; no pending/unused approved requests
+                           │    ├─ Non-empty diff from base_commit..HEAD
+                           │    └─ `aapp.testCommand` passes
+                           ├─ Reviewer turn (1 .. max_tries, read-only, JSON schema)
+                           ├─ Gate B (loop-owned checks):
+                           │    ├─ Valid JSON verdict matching current commit
+                           │    ├─ No open findings; all declined findings accepted
+                           │    └─ `aapp review check` clear (plans)
+                           └─ On failure: flag findings (`aapp review flag` / `fix-<num>.md`)
+                                and continue to round 2 (else `capped`)
+                      6. Handoff: `can_land()` -> `aapp done` / `aapp issue close`, else leave
+                         as `implemented` / `ready-to-close`. State removed only on landing.
+```
+
+### Subprocess & Stream Safety (`Runner.pm`)
+- **No shell:** Every process is started via `fork` + `exec { $cmd->[0] } @$cmd` in its own session (`POSIX::setsid`) and process group (`POSIX::setpgid`).
+- **No pipe deadlocks:** `start()` sets `stdin` non-blocking, and `wait()` multiplexes `stdin` writes with `stdout`/`stderr` reads using `IO::Select`.
+- **UTF-8 safety:** `stdout` and `stderr` are buffered as raw bytes (`out_raw`, `err_raw`) and decoded as a whole once complete, preventing corruption when multi-byte characters cross an 8 KB read boundary.
+- **Safe Ctrl-C:** `stop()` sets `$h->{stopped} = 1`, sends `TERM` to the process group, waits up to `grace` seconds, then sends `KILL` without closing the fds that `wait()` is selecting on.
+
+### Signing Isolation (`Signing.pm`, `libexec/*`)
+- When `commit.gpgsign = true`, `prepare()` validates `[signing]` (requiring mode `0600` and outside-repo location for SSH keys) and exports `GIT_CONFIG_COUNT`/`KEY`/`VALUE` to every subprocess so no repository git config is ever modified.
+- `libexec/passphrase` runs `passphrase_cmd` as an argv list (no shell) and prints only its first line; the passphrase never enters arguments, logs, or events.
+- `libexec/gpg-sign` clears `FD_CLOEXEC` on the passphrase pipe fd and preserves `STDIN` so `gpg` receives git's commit data directly.
+- `test_signature()` runs `git commit-tree -S HEAD^{tree}` at pre-flight and before every turn without creating commits or moving refs.
+
+### Kit Reuse & Local Records (`Item.pm`, `State.pm`)
+- Plan headers (`Base`), §3 task counts/open tasks, and §2/§4 section text are read through the kit's `AAPP::Doc::Plan` / `AAPP::Doc::Head` rather than custom regexes.
+- `json` output from `aapp` is decoded with `JSON::PP->new->decode` (not `decode_json`) because `Runner.pm` already decodes stdout into Perl characters.
+- All loop records live locally under `.plans/pickup/scratch/loop/` (`events.jsonl`, `item-<id>.json`, `turns/<id>-r<round>-<role>-t<try>.log`). Issue notes and passphrases are never written to `events.jsonl`.
+
+### Limits & Stop Rules
+- `max_rounds` (1–2), `max_tries` (1–5), `max_request_turns` (≥ 1, per item, batched per turn, does not consume a round), `max_items` (≥ 1), `min_quota_plan` / `min_quota_issue` (0–100%).
+- Run stops immediately on account error (signed out, quota exhausted, signing failure), Ctrl-C, or two consecutive `failed` items.
+- With `aapp.planWorktrees = off`, plans stop after one unarchived item; issues stop after one item left open.
+
+---
+
+## 🚦 5. Invariant Architectural Rules
+1. **Zero Reinvention:** Always check `CODEMAP.md` and the kit's `AAPP::Doc::*` modules before writing helpers or parsers.
 2. **The Kit Decides:** The loop uses the kit's own verbs and gates. It never changes the target repository's `aapp.*` settings or its `.agents/`.
 3. **No Agent Judges Its Own Work:** An implementer never reviews its own work and never approves its own amendment request.
 4. **Fail Closed:** What is missing, unclear or unfinished is never counted as passed.

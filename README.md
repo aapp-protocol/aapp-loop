@@ -1,5 +1,208 @@
 # aapp-loop
 
-Works through frozen AAPP plans and queued issues unattended: an implementer agent does the work, a second agent reviews the implementation.
+Works through frozen AAPP plans and queued issues unattended: an implementer agent does the work, a second agent reviews the implementation, in a bounded cycle of at most two rounds.
 
-Part of the AAPP tooling; it needs the kit (`aapp`). Not implemented yet: see the plan in `.plans/current/`.
+Part of the AAPP tooling; it needs the kit (`aapp`) and core Perl 5.26+. For internals and flow diagrams, see `ARCHITECTURE.md`.
+
+## Implementation Review Only
+
+`aapp-loop` reviews code written for a plan already `🔷 Frozen` or a queued issue. It never reviews, writes, or changes a design; design review happens before freeze in the plan's RFC (`aapp review draft`).
+
+## Commands
+
+```text
+aapp-loop plans  [ <id> ]...  [ limit <n> ] [ rereview ] [ config <path> ] [ kit <path> ]
+aapp-loop issues [ <num> ]... [ limit <n> ] [ rereview ] [ config <path> ] [ kit <path> ]
+aapp-loop all                 [ limit <n> ] [ rereview ] [ config <path> ] [ kit <path> ]
+aapp-loop models              [ config <path> ] [ kit <path> ]
+```
+
+- `plans`: runs named plans in order, else the plans queue. Unnamed queued plans that are already `In Development` or `Implemented` are skipped.
+- `issues`: runs named issues, else the work queue (plan blockers first).
+- `all`: runs issues, then plans.
+- `rereview`: forces a fresh review even when `HEAD` already passed Gate B clean (by default, the reviewer is skipped on an already-clean commit; history in `§7`, `events.jsonl`, and `turns/*.log` is preserved).
+- `models`: queries available models, prints configured role status (`ok` / `MISSING`), and writes a proposed `loop.conf` to `.plans/pickup/scratch/loop/loop.conf` with a `sudo install` command. It never writes the system file itself.
+
+Exit codes: `0` when all items end `done`, `implemented`, `ready-to-close`, or `skipped`; `1` on refusal or any other outcome; `130` on Ctrl-C.
+
+## Configuration (`loop.conf`)
+
+The default file is `/etc/aapp/loop.conf`, owned by root and not writable by group or others. Passing `config <path>` skips the ownership check for tests or trials and notes the file in the summary.
+
+Sections:
+- `[roles]`: `implementer` and `reviewer` as `<vendor>:low`, `<vendor>:high`, or `<vendor>:<model-id>`.
+- `[limits]`: `max_rounds` (1–2), `max_tries` (1–5), `max_items` (≥ 1), `max_request_turns` (≥ 1, per item), `retry_wait` (seconds, `0` allowed), `min_quota_plan`, `min_quota_issue` (0–100%).
+- `[commands]`: repeatable `allow = <prefix>`, injected into the implementer prompt. Anything covering `aapp amend approve`, `refuse`, or `decision` is refused.
+- `[issues]`: `send_notes = false` (by default issue notes stay out of prompts and logs).
+- `[signing]`: optional unless `commit.gpgsign = true` in the target repo.
+- `[vendor.antigravity]` / `[vendor.claude]`: CLI command and model/effort per tier.
+
+Example `/etc/aapp/loop.conf` (run `aapp-loop models` to fill in the `antigravity` model ids):
+
+```ini
+[roles]
+implementer = antigravity:low
+reviewer    = claude:high
+
+[limits]
+# Max implementer->reviewer rounds per item (1-2). Exceeding leaves findings open (`capped`).
+max_rounds        = 2
+# Max plans/issues to attempt in a single `aapp-loop` run (>= 1). `limit <n>` overrides this.
+max_items         = 5
+# Max attempts per individual turn (implementer, reviewer, or request) on CLI/JSON errors (1-5).
+max_tries         = 3
+# Max batched amendment request turns per item across all rounds (>= 1; uses no round).
+max_request_turns = 3
+# Seconds to wait before retrying a failed turn (>= 0; 0 disables waiting).
+retry_wait        = 60
+# Minimum remaining 5-hour quota (%) required to start a plan (0-100).
+min_quota_plan    = 30
+# Minimum remaining 5-hour quota (%) required to start an issue (0-100).
+min_quota_issue   = 15
+
+[commands]
+allow = aapp commit
+allow = aapp plan commit
+allow = aapp plan status
+allow = aapp help
+allow = aapp review fix
+allow = aapp amend request
+allow = aapp amend status
+allow = aapp amend deviation
+allow = aapp amend withdraw
+allow = aapp issue log
+allow = aapp issue hotfix
+allow = git add
+allow = git status
+allow = git diff
+allow = git show
+allow = git log
+allow = prove
+
+[issues]
+send_notes = false
+
+[signing]
+format         = ssh
+key            = /etc/aapp/loop_ed25519
+passphrase_cmd = # optional; omit for a key without a passphrase
+
+[vendor.antigravity]
+cmd        = agy
+model_low  = <id from: aapp-loop models>
+model_high = <id from: aapp-loop models>
+
+[vendor.claude]
+cmd         = claude
+model_low   = sonnet
+effort_low  = medium
+model_high  = opus
+effort_high = medium
+```
+
+## How Amendment Requests Work
+
+When an implementer needs a file outside the plan's `Target Files`:
+1. It files `aapp amend request <id> file <path> "<reason>"` and ends the turn.
+2. The loop runs a **request turn** (reviewer role) using the plan context, diff, and pending requests. Pending requests from the same turn are batched into one request turn, which consumes **no round**.
+3. The loop executes `aapp amend approve <id> R<n>` or `aapp amend refuse <id> R<n> "<reason>"` under the reviewer's identity and resumes the implementer.
+4. Once `max_request_turns` is exceeded for that item, it stops as `failed`. A `heading` request against a group plan always stops as `blocked` for a person.
+
+**Limits on request turns:**
+- **Default proposed value:** `3` (counted **per item** across all rounds, not per round or per request).
+- **Batching:** all pending requests filed in the same implementer turn are decided together in one request turn.
+- **Rounds:** request turns do **not** consume a round (`max_rounds`).
+- **Retries:** each request turn gets up to `max_tries` attempts on invalid JSON or CLI errors.
+- **When exceeded:** stops as `failed` with `max_request_turns (<n>) reached`.
+- **Exception:** a `heading` request (group plan text) is never auto-approved; stops immediately as `blocked`.
+- **Allowed range:** `max_request_turns >= 1` (no upper ceiling in `Config.pm`, unlike `max_rounds <= 2` and `max_tries <= 5`).
+
+## Signing Key
+
+When `commit.gpgsign` is enabled in the target repository, `[signing]` is required:
+
+- `format = ssh` with a private key outside the repository (mode `0600`), or `format = openpgp` with a key id.
+- Optional `passphrase_cmd`: any command printing the passphrase on its first line, invoked without a shell. Without it, signing runs non-interactively and fails at once if a passphrase is needed.
+- Agents run as the same OS user: anything the loop can read or call to sign, they could too.
+
+## Logs & Tracing
+
+All loop records live locally under `.plans/pickup/scratch/loop/` (never committed):
+
+- `turns/<id>-r<round>-<role>-t<try>.log`: raw `stdout` + `stderr` (`stream-json`) from each single CLI call.
+- `events.jsonl`: append-only JSONL timeline. Never contains issue notes or passphrases.
+- `item-<id>.json`: resume state for an open/interrupted item; removed only after landing/closing succeeds.
+
+### Terminal Output Sample
+
+Live progress lines (`[aapp-loop] ...`) go to `stderr` (including 10s heartbeats during reviewer and request turns); the final summary table goes to `stdout`:
+
+```text
+[aapp-loop] preflight ok (config=/etc/aapp/loop.conf)
+[aapp-loop] item P-1: start (plan, worktree=.workspace/P1)
+[aapp-loop] item P-1 r1 implementer try 1/2 (claude:sonnet)
+[aapp-loop] item P-1 r1 progress: 1/2 tasks done (last=user)
+[aapp-loop] item P-1 r1 implementer try 1: ok (28s, tokens=3437)
+[aapp-loop] item P-1 r1 request try 1/2 (antigravity:gemini-4-neon-medium)
+[aapp-loop] item P-1 r1 request try 1: ok (9s)
+[aapp-loop] item P-1 r1 request R1: approved (<reason>)
+[aapp-loop] item P-1 r1 implementer try 1/2 (claude:sonnet)
+[aapp-loop] item P-1 r1 progress: 2/2 tasks done (last=assistant)
+[aapp-loop] item P-1 r1 implementer try 1: ok (20s, tokens=2443)
+[aapp-loop] item P-1 r1 gate A: ok
+[aapp-loop] item P-1 r1 reviewer try 1/2 (antigravity:gemini-4-neon-medium)
+[aapp-loop] item P-1 r1 reviewer try 1: still running (10s, last=read_file)
+[aapp-loop] item P-1 r1 reviewer try 1: ok (22s, verdict=clean)
+[aapp-loop] item P-1 r1 gate B: ok
+=== aapp-loop summary ===
+config: /etc/aapp/loop.conf
+items: 1
+  P-1           implemented     rounds=1  tries=3
+    next: aapp done P-1
+```
+
+### `events.jsonl` Schema & Key Order
+
+Every line is a flat JSON object whose leading keys always appear in this exact order (for fast human and text-level scanning), followed by any remaining event-specific keys sorted alphabetically:
+
+```text
+ts, event, id, type, role, round, try, vendor, model, ok, outcome, exit_code, duration_s, tokens
+```
+
+Common event types: `run_start`, `preflight`, `item_start`, `item_skip`, `turn_start`, `task_done`, `turn_end`, `turn_retry`, `request_decision`, `agents_commit`, `gate_check`, `handoff`, `signal`, `item_end`, `run_end`.
+
+### `events.jsonl` Sample
+
+```json
+{"ts":"2026-12-29T00:37:20Z","event":"run_start","config":"/etc/aapp/loop.conf","explicit":false,"mode":"plans"}
+{"ts":"2026-12-29T00:37:23Z","event":"preflight","ok":true}
+{"ts":"2026-12-29T00:37:25Z","event":"item_start","id":"P-1","type":"plan"}
+{"ts":"2026-12-29T00:37:26Z","event":"turn_start","id":"P-1","role":"implementer","round":1,"try":1,"vendor":"claude","model":"sonnet"}
+{"ts":"2026-12-29T00:37:49Z","event":"task_done","id":"P-1","done":1,"elapsed_s":23,"task":1,"total":2}
+{"ts":"2026-12-29T00:37:54Z","event":"turn_end","id":"P-1","role":"implementer","round":1,"try":1,"vendor":"claude","model":"claude-sonnet-5-6","ok":true,"exit_code":0,"duration_s":28,"tokens":3437,"log_path":".plans/pickup/scratch/loop/turns/P-1-r1-implementer-t1.log"}
+{"ts":"2026-12-29T00:37:55Z","event":"turn_start","id":"P-1","role":"request","round":1,"try":1,"vendor":"antigravity","model":"gemini-4-neon-medium"}
+{"ts":"2026-12-29T00:38:04Z","event":"turn_end","id":"P-1","role":"request","round":1,"try":1,"vendor":"antigravity","model":"gemini-4-neon-medium","ok":true,"exit_code":0,"duration_s":9,"log_path":".plans/pickup/scratch/loop/turns/P-1-r1-request-t1.log"}
+{"ts":"2026-12-29T00:38:05Z","event":"request_decision","id":"P-1","exit_code":0,"approve":true,"request":1}
+{"ts":"2026-12-29T00:38:26Z","event":"gate_check","id":"P-1","round":1,"ok":true,"gate":"A"}
+{"ts":"2026-12-29T00:38:48Z","event":"gate_check","id":"P-1","round":1,"ok":true,"gate":"B"}
+{"ts":"2026-12-29T00:38:48Z","event":"item_end","id":"P-1","outcome":"implemented","rounds":1,"tries":3}
+{"ts":"2026-12-29T00:38:48Z","event":"run_end","exit_code":0}
+```
+
+For headless monitoring/alerting, tail `events.jsonl` directly rather than `aapp.logFile` (the kit's `AAPP::Logger::log_event` wraps forwarded records inside `{ timestamp, seq, pid, command, event, data: { ... } }`).
+
+## Outcomes
+
+`done`, `implemented`, `ready-to-close`, `capped`, `blocked`, `failed`, `interrupted`, `skipped`, `not started`. Worktrees are never removed by the loop.
+
+## Troubleshooting
+
+- **Denied command in `agy`:** In headless mode, any command not in `commands.allow` aborts the turn. Check the denied command printed on stderr (or the turn log) and add the exact prefix if safe.
+- **`max_request_turns` reached on resume:** Remove `.plans/pickup/scratch/loop/item-<id>.json` if stale counters carried over from interrupted trial runs.
+- **Ctrl-C:** Sends `TERM` (then `KILL`) to the child process group, saves resume state, and exits `130`.
+
+## Tests
+
+```text
+prove -lr t/
+```

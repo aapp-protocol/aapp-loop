@@ -1,0 +1,55 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+use v5.26;
+
+use Fcntl ();
+
+# Usage     : libexec/gpg-sign <gpg args...>
+# Purpose   : Runs gpg for signing without a prompt. When AAPP_LOOP_PASSPHRASE_CMD is set,
+#             reads the passphrase from libexec/passphrase via --passphrase-fd while
+#             keeping STDIN intact for git's commit data.
+my @args     = @ARGV;
+my $cmd_line = $ENV{AAPP_LOOP_PASSPHRASE_CMD} // '';
+
+if ( $cmd_line eq '' ) {
+    exec( 'gpg', '--batch', '--no-tty', '--pinentry-mode', 'error', @args );
+    exit 127;
+}
+
+my $pass_bin = $ENV{AAPP_LOOP_PASSPHRASE_BIN} // '';
+exit 1 if $pass_bin eq '' || !-x $pass_bin;
+
+my $ppid = open( my $pfh, '-|' );
+exit 1 unless defined $ppid;
+if ( $ppid == 0 ) {
+    open( STDIN,  '<', '/dev/null' );
+    open( STDERR, '>', '/dev/null' );
+    exec { $pass_bin } $pass_bin or exit 127;
+}
+my $pw = <$pfh>;
+close($pfh);
+exit 1 if $? != 0 || !defined $pw;
+$pw =~ s/\r?\n\z//;
+exit 1 if $pw eq '';
+
+pipe( my $r, my $w ) or exit 1;
+print {$w} "$pw\n";
+close($w);
+
+# Clear FD_CLOEXEC so gpg inherits the read end of the passphrase pipe.
+my $flags = fcntl( $r, Fcntl::F_GETFD(), 0 );
+exit 1 unless defined $flags;
+fcntl( $r, Fcntl::F_SETFD(), $flags & ~Fcntl::FD_CLOEXEC() ) or exit 1;
+
+my $gpid = fork();
+exit 1 unless defined $gpid;
+if ( $gpid == 0 ) {
+    # Keep STDIN intact: git pipes the data to sign on STDIN.
+    my $fd = fileno($r);
+    exec( 'gpg', '--batch', '--no-tty', '--pinentry-mode', 'loopback', '--passphrase-fd', $fd, @args ) or exit 127;
+}
+close($r);
+waitpid( $gpid, 0 );
+exit( $? >> 8 );
