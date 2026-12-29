@@ -10,21 +10,45 @@ use File::Spec ();
 use JSON::PP   ();
 use POSIX      ();
 
-# Usage     : my $state = AAPP::Loop::State->new(root => $repo_root)
-# Purpose   : Manages local loop records under .plans/pickup/scratch/loop/ (events.jsonl,
-#             per-item state files, raw turn outputs) and the end-of-run summary.
+# Usage     : my $root = AAPP::Loop::State::default_log_root()
+# Purpose   : Returns the default external log root: /var/log/aapp-loop for UID 0, else
+#             $XDG_STATE_HOME/aapp/loop (falling back to $HOME/.local/state/aapp/loop).
+#             Dies fail-closed if unprivileged with neither XDG_STATE_HOME nor HOME set.
+# Returns   : Directory path string.
+sub default_log_root
+{
+    return '/var/log/aapp-loop' if $> == 0;
+    if ( defined $ENV{XDG_STATE_HOME} && $ENV{XDG_STATE_HOME} ne '' ) {
+        return File::Spec->catdir( $ENV{XDG_STATE_HOME}, 'aapp', 'loop' );
+    }
+    if ( defined $ENV{HOME} && $ENV{HOME} ne '' ) {
+        return File::Spec->catdir( $ENV{HOME}, '.local', 'state', 'aapp', 'loop' );
+    }
+    die "aapp-loop: cannot resolve log directory (set [logs].dir, XDG_STATE_HOME, or HOME)\n";
+}
+
+# Usage     : my $state = AAPP::Loop::State->new(root => $repo_root, log_dir => $override_root)
+# Purpose   : Manages external loop records under <log-root>/<repo-id>/ (events.jsonl,
+#             turns/*.log, state/<item-id>.json) and the end-of-run summary.
 # Returns   : Blessed AAPP::Loop::State object.
 sub new
 {
     my ( $class, %opt ) = @_;
     my $root = $opt{root} or die "AAPP::Loop::State->new: root required";
-    my $dir  = File::Spec->catdir( $root, '.plans', 'pickup', 'scratch', 'loop' );
-    File::Path::make_path( $dir, File::Spec->catdir( $dir, 'turns' ) );
+    require AAPP::Loop::Kit;
+    my $repo_id  = AAPP::Loop::Kit::repo_id($root);
+    my $log_root = ( defined $opt{log_dir} && $opt{log_dir} ne '' ) ? $opt{log_dir} : default_log_root();
+    my $dir      = File::Spec->catdir( $log_root, $repo_id );
+    my $turns    = File::Spec->catdir( $dir, 'turns' );
+    my $state    = File::Spec->catdir( $dir, 'state' );
+    File::Path::make_path( $dir, $turns, $state );
     return bless {
         root         => $root,
+        repo_id      => $repo_id,
         dir          => $dir,
         events_file  => File::Spec->catfile( $dir, 'events.jsonl' ),
-        turns_dir    => File::Spec->catdir( $dir, 'turns' ),
+        turns_dir    => $turns,
+        state_dir    => $state,
         items        => [],
         kit_log_warn => 0,
     }, $class;
@@ -83,7 +107,7 @@ sub state_path
     my ( $self, $key ) = @_;
     my $safe = $key;
     $safe =~ s/[^A-Za-z0-9_.-]/_/g;
-    return File::Spec->catfile( $self->{dir}, "item-$safe.json" );
+    return File::Spec->catfile( $self->{state_dir}, "$safe.json" );
 }
 
 # Usage     : $state->save_item($key, \%data)
@@ -170,7 +194,13 @@ sub format_summary
     my ( $self, %opt ) = @_;
     my @out;
     push @out, "=== aapp-loop summary ===";
-    push @out, "config: $opt{config_path}" . ( $opt{explicit_config} ? ' (explicit)' : '' ) if defined $opt{config_path};
+    if ( ref $opt{config_sources} eq 'ARRAY' && @{ $opt{config_sources} } > 1 ) {
+        my $sfx = $opt{explicit_config} ? ' (explicit last)' : '';
+        push @out, "config: " . join( ' -> ', @{ $opt{config_sources} } ) . $sfx;
+    }
+    elsif ( defined $opt{config_path} ) {
+        push @out, "config: $opt{config_path}" . ( $opt{explicit_config} ? ' (explicit)' : '' );
+    }
     push @out, "items: " . scalar( @{ $self->{items} } );
 
     for my $it ( @{ $self->{items} } ) {

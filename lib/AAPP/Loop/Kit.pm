@@ -6,6 +6,7 @@ use utf8;
 use v5.26;
 
 use Cwd            ();
+use Digest::SHA    ();
 use File::Basename ();
 use File::Spec     ();
 
@@ -105,6 +106,25 @@ sub sys_conf_dir
 {
     require AAPP::Paths;
     return AAPP::Paths::sys_conf_dir();
+}
+
+# Usage     : my $id = AAPP::Loop::Kit::repo_id($repo_root)
+# Purpose   : Deterministic filesystem-safe slug for a repository root (<basename>-<sha8>)
+#             keeping [A-Za-z0-9._-] so two clones with the same folder name never collide.
+# Returns   : Slug string.
+sub repo_id
+{
+    my ($repo_root) = @_;
+    die "AAPP::Loop::Kit::repo_id: repo_root required\n" if !defined $repo_root || $repo_root eq '';
+    my $real = Cwd::realpath($repo_root) // File::Spec->rel2abs($repo_root);
+    $real =~ s{/+\z}{};
+    $real = '/' if $real eq '';
+    my $base = File::Basename::basename($real);
+    $base =~ s/[^A-Za-z0-9._-]+/-/g;
+    $base =~ s/^-+|-+\z//g;
+    $base = 'repo' if $base eq '';
+    my $hash = substr( Digest::SHA::sha256_hex($real), 0, 8 );
+    return "$base-$hash";
 }
 
 1;

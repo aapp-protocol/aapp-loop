@@ -35,23 +35,30 @@ scripts/live-trial clean [ dir <path> ]
 - Default `dir` is `aapp-loop-trial` under the system temp directory; default `scenario` is `both` (1 queued issue + 1 frozen queued plan).
 - `amend` seeds a plan that needs `fmt.pl` while omitting it from Target Files so you can test `aapp amend request`.
 - `clean` refuses to remove any directory without the `.aapp-loop-trial` marker file.
-- `models`: queries available models, prints configured role status (`ok` / `MISSING`), and writes a proposed `loop.conf` to `.plans/pickup/scratch/loop/loop.conf` with a `sudo install` command. It never writes the system file itself.
+- `models`: queries available models, prints configured role status (`ok` / `MISSING`), and writes a proposed `loop.conf` to `<log-root>/<repo-id>/loop.conf` with `sudo install` commands for both the central and per-repo system paths. It never writes system files itself.
 
 Exit codes: `0` when all items end `done`, `implemented`, `ready-to-close`, or `skipped`; `1` on refusal or any other outcome; `130` on Ctrl-C.
 
 ## Configuration (`loop.conf`)
 
-The default file is `/etc/aapp/loop.conf`, owned by root and not writable by group or others. Passing `config <path>` skips the ownership check for tests or trials and notes the file in the summary.
+Persistent configs live outside the agents' reach under `AAPP::Paths::sys_conf_dir()` (e.g. `/etc/aapp/`), owned by root and not writable by group or others. Up to three layers merge key-by-key in order:
+
+1. **Central system config:** `<sys_conf_dir>/loop.conf`
+2. **Per-repo system config:** `<sys_conf_dir>/loop/<repo-id>/loop.conf` (`<repo-id>` is `<basename>-<sha8>` from `AAPP::Loop::Kit::repo_id`, keeping `[A-Za-z0-9._-]`)
+3. **Explicit CLI config:** `config <path>` (skips the ownership check for tests or trials and notes the file in the summary)
+
+Missing central or per-repo files are skipped; if no layer exists (or an explicit CLI path is missing), `aapp-loop` fails closed.
 
 Sections:
 - `[roles]`: `implementer` and `reviewer` as `<vendor>:low`, `<vendor>:high`, or `<vendor>:<model-id>`.
 - `[limits]`: `max_rounds` (1–2), `max_tries` (1–5), `max_items` (≥ 1), `max_request_turns` (≥ 1, per item), `retry_wait` (seconds, `0` allowed), `min_quota_plan`, `min_quota_issue` (0–100%).
-- `[commands]`: repeatable `allow = <prefix>`, injected into the implementer prompt. Anything covering `aapp amend approve`, `refuse`, or `decision` is refused.
+- `[commands]`: repeatable `allow = <prefix>` (replaces lower layers so per-repo configs can restrict defaults) and `allow_extra = <prefix>` (appends to lower layers). Anything covering `aapp amend approve`, `refuse`, or `decision` is refused at every layer.
 - `[issues]`: `send_notes = false` (by default issue notes stay out of prompts and logs).
-- `[signing]`: optional unless `commit.gpgsign = true` in the target repo.
+- `[logs]`: optional `dir = <path>` overriding the default log root (default: `/var/log/aapp-loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop`, else `$HOME/.local/state/aapp/loop`). Runtime files live under `<log-root>/<repo-id>/` (`events.jsonl`, `turns/*.log`, and `state/<item-id>.json`).
+- `[signing]`: optional unless `commit.gpgsign` is enabled in the target repo.
 - `[vendor.antigravity]` / `[vendor.claude]`: CLI command and model/effort per tier.
 
-Example `/etc/aapp/loop.conf` (run `aapp-loop models` to fill in the `antigravity` model ids):
+Example `/etc/aapp/loop.conf` (matches `templates/loop/loop.conf.example`; run `aapp-loop models` to fill in the `antigravity` model ids):
 
 ```ini
 [roles]
@@ -96,11 +103,6 @@ allow = prove
 [issues]
 send_notes = false
 
-[signing]
-format         = ssh
-key            = /etc/aapp/loop_ed25519
-passphrase_cmd = # optional; omit for a key without a passphrase
-
 [vendor.antigravity]
 cmd        = agy
 model_low  = <id from: aapp-loop models>
@@ -141,11 +143,11 @@ When `commit.gpgsign` is enabled in the target repository, `[signing]` is requir
 
 ## Logs & Tracing
 
-All loop records live locally under `.plans/pickup/scratch/loop/` (never committed):
+All loop records live outside the repository under `<log-root>/<repo-id>/` (never committed):
 
 - `turns/<id>-r<round>-<role>-t<try>.log`: raw `stdout` + `stderr` (`stream-json`) from each single CLI call.
 - `events.jsonl`: append-only JSONL timeline. Never contains issue notes or passphrases.
-- `item-<id>.json`: resume state for an open/interrupted item; removed only after landing/closing succeeds.
+- `state/<item-id>.json`: resume state for an open/interrupted item; removed only after landing/closing succeeds.
 
 ### Terminal Output Sample
 
@@ -193,9 +195,9 @@ Common event types: `run_start`, `preflight`, `item_start`, `item_skip`, `turn_s
 {"ts":"2026-12-29T00:37:25Z","event":"item_start","id":"P-1","type":"plan"}
 {"ts":"2026-12-29T00:37:26Z","event":"turn_start","id":"P-1","role":"implementer","round":1,"try":1,"vendor":"claude","model":"sonnet"}
 {"ts":"2026-12-29T00:37:49Z","event":"task_done","id":"P-1","done":1,"elapsed_s":23,"task":1,"total":2}
-{"ts":"2026-12-29T00:37:54Z","event":"turn_end","id":"P-1","role":"implementer","round":1,"try":1,"vendor":"claude","model":"claude-sonnet-5-6","ok":true,"exit_code":0,"duration_s":28,"tokens":3437,"log_path":".plans/pickup/scratch/loop/turns/P-1-r1-implementer-t1.log"}
+{"ts":"2026-12-29T00:37:54Z","event":"turn_end","id":"P-1","role":"implementer","round":1,"try":1,"vendor":"claude","model":"claude-sonnet-5-6","ok":true,"exit_code":0,"duration_s":28,"tokens":3437,"log_path":"<log-root>/<repo-id>/turns/P-1-r1-implementer-t1.log"}
 {"ts":"2026-12-29T00:37:55Z","event":"turn_start","id":"P-1","role":"request","round":1,"try":1,"vendor":"antigravity","model":"gemini-4-neon-medium"}
-{"ts":"2026-12-29T00:38:04Z","event":"turn_end","id":"P-1","role":"request","round":1,"try":1,"vendor":"antigravity","model":"gemini-4-neon-medium","ok":true,"exit_code":0,"duration_s":9,"log_path":".plans/pickup/scratch/loop/turns/P-1-r1-request-t1.log"}
+{"ts":"2026-12-29T00:38:04Z","event":"turn_end","id":"P-1","role":"request","round":1,"try":1,"vendor":"antigravity","model":"gemini-4-neon-medium","ok":true,"exit_code":0,"duration_s":9,"log_path":"<log-root>/<repo-id>/turns/P-1-r1-request-t1.log"}
 {"ts":"2026-12-29T00:38:05Z","event":"request_decision","id":"P-1","exit_code":0,"approve":true,"request":1}
 {"ts":"2026-12-29T00:38:26Z","event":"gate_check","id":"P-1","round":1,"ok":true,"gate":"A"}
 {"ts":"2026-12-29T00:38:48Z","event":"gate_check","id":"P-1","round":1,"ok":true,"gate":"B"}
@@ -212,7 +214,7 @@ For headless monitoring/alerting, tail `events.jsonl` directly rather than `aapp
 ## Troubleshooting
 
 - **Denied command in `agy`:** In headless mode, any command not in `commands.allow` aborts the turn. Check the denied command printed on stderr (or the turn log) and add the exact prefix if safe.
-- **`max_request_turns` reached on resume:** Remove `.plans/pickup/scratch/loop/item-<id>.json` if stale counters carried over from interrupted trial runs.
+- **`max_request_turns` reached on resume:** Remove `<log-root>/<repo-id>/state/<item-id>.json` if stale counters carried over from interrupted trial runs.
 - **Ctrl-C:** Sends `TERM` (then `KILL`) to the child process group, saves resume state, and exits `130`.
 
 ## Tests

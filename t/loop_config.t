@@ -4,14 +4,20 @@ use warnings;
 use utf8;
 use v5.26;
 
+use Cwd        ();
 use File::Spec ();
 use File::Temp qw(tempdir);
+use lib        't/lib';
+use AAPP::Loop::TestEnv ();
 use Test::More;
 
 BEGIN {
     use_ok('AAPP::Loop::Kit');
     use_ok('AAPP::Loop::Config');
+    AAPP::Loop::Kit::load_kit();
 }
+
+my $TEST_ENV = AAPP::Loop::TestEnv->new();
 
 sub write_file
 {
@@ -209,6 +215,140 @@ subtest 'Config fail-closed errors' => sub {
         ok( !$ok, "forbidden allow '$bad_allow' refused" );
         like( $err, qr/allow/i, "error mentions allow for '$bad_allow'" );
     }
+
+    # Empty [logs].dir refused
+    my $f_log = write_file( "$tmp/log.conf", valid_config_text( extra => "\n[logs]\ndir =\n" ) );
+    ( $ok, undef, $err ) = AAPP::Loop::Config::load( $f_log, explicit => 1 );
+    ok( !$ok, 'empty logs.dir refused' );
+    like( $err, qr/logs\.dir/, 'error names logs.dir' );
+};
+
+subtest 'repo_id determinism, 3-tier merge, allow_extra, and README template sync' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    my $r1  = "$tmp/a/my-repo";
+    my $r2  = "$tmp/b/my-repo";
+    mkdir("$tmp/a") or die;
+    mkdir("$tmp/b") or die;
+    mkdir($r1) or die;
+    mkdir($r2) or die;
+
+    my $id1 = AAPP::Loop::Kit::repo_id($r1);
+    my $id2 = AAPP::Loop::Kit::repo_id($r2);
+    like( $id1, qr/^my-repo-[0-9a-f]{8}$/, 'repo_id has sanitized basename and 8-hex hash' );
+    is( $id1, AAPP::Loop::Kit::repo_id($r1), 'repo_id is deterministic' );
+    isnt( $id1, $id2, 'two clones with same basename produce distinct repo_ids' );
+
+    my $r_dot = "$tmp/My.Repo";
+    mkdir($r_dot) or die;
+    like( AAPP::Loop::Kit::repo_id($r_dot), qr/^My\.Repo-[0-9a-f]{8}$/, 'repo_id preserves [A-Za-z0-9._-]' );
+
+    # Direct 3-tier merge test (central -> per-repo -> cli) without weakening production ownership checks
+    my $central = write_file( "$tmp/central.conf", valid_config_text(
+        max_items => 5,
+        retry_wait => 60,
+        allow => "allow = aapp commit\nallow = git status\nallow = prove\n",
+    ) );
+    my $per_repo = write_file( "$tmp/per-repo.conf", <<"CONF" );
+[limits]
+max_items = 2
+
+[commands]
+allow = aapp commit
+allow = git status
+allow_extra = make test
+
+[logs]
+dir = $tmp/custom-logs
+CONF
+    my $cli = write_file( "$tmp/cli.conf", <<"CONF" );
+[limits]
+retry_wait = 0
+
+[commands]
+allow_extra = perl -c
+CONF
+    my ( $mok, $mcfg, $merr ) = AAPP::Loop::Config::_load_layers(
+        [
+            { name => 'central',  path => $central,  check_owner => 0, required => 0 },
+            { name => 'per-repo', path => $per_repo, check_owner => 0, required => 0 },
+            { name => 'cli',      path => $cli,      check_owner => 0, required => 1 },
+        ],
+        explicit => 1,
+    );
+    ok( $mok, '3-tier merge succeeds' ) or diag($merr);
+    is( $mcfg->{limits}{max_items},  2,  'per-repo overrides central scalar key' );
+    is( $mcfg->{limits}{retry_wait}, 0,  'cli overrides central scalar key' );
+    is( $mcfg->{limits}{max_rounds}, 2,  'central default preserved through partial overrides' );
+    is_deeply(
+        $mcfg->{commands}{allow},
+        [ 'aapp commit', 'git status', 'make test', 'perl -c' ],
+        'per-repo allow replaces central; per-repo and cli allow_extra append in order'
+    );
+    is( $mcfg->{logs}{dir}, "$tmp/custom-logs", 'logs.dir preserved from per-repo layer' );
+    is_deeply( $mcfg->{sources}, [ $central, $per_repo, $cli ], 'sources records all 3 layers in order' );
+    is( $mcfg->{origin}{'limits.max_rounds'}, $central,  'origin for max_rounds is central' );
+    is( $mcfg->{origin}{'limits.max_items'},  $per_repo, 'origin for max_items is per-repo' );
+    is( $mcfg->{origin}{'limits.retry_wait'}, $cli,      'origin for retry_wait is cli' );
+    is( $mcfg->{origin}{'commands.allow'},    $per_repo, 'origin for commands.allow is per-repo' );
+    is( $mcfg->{origin}{'commands.allow_extra'}, $cli,   'origin for commands.allow_extra is cli' );
+
+    # Per-layer forbidden allow rejected even when a higher layer replaces allow
+    my $bad_central = write_file( "$tmp/bad-central.conf", valid_config_text(
+        allow => "allow = aapp amend approve\n",
+    ) );
+    my ( $fb_ok, undef, $fb_err ) = AAPP::Loop::Config::_load_layers(
+        [
+            { name => 'central',  path => $bad_central, check_owner => 0, required => 0 },
+            { name => 'per-repo', path => $per_repo,    check_owner => 0, required => 0 },
+        ],
+        explicit => 1,
+    );
+    ok( !$fb_ok, 'forbidden allow in lower layer rejected even if higher layer replaces allow' );
+    like( $fb_err, qr/bad-central\.conf.*allow/, 'error names offending lower layer file' );
+
+    my $cfg = $mcfg;
+    my $ok;
+    my $err;
+
+    # Forbidden allow_extra rejected immediately
+    my $bad_extra = write_file( "$tmp/bad-extra.conf", valid_config_text(
+        extra => "\n[commands]\nallow_extra = aapp amend approve\n",
+    ) );
+    ( $ok, undef, $err ) = AAPP::Loop::Config::load( $bad_extra, explicit => 1 );
+    ok( !$ok, 'forbidden allow_extra refused' );
+    like( $err, qr/allow_extra/, 'error mentions allow_extra' );
+
+    # Non-root central file fails ownership check
+    my $sys_dir = $TEST_ENV->sys_dir();
+    write_file( "$sys_dir/loop.conf", valid_config_text(), 0644 );
+    if ( $> != 0 ) {
+        my ( $sok, undef, $serr ) = AAPP::Loop::Config::load( undef, repo => $r1, explicit => 0 );
+        ok( !$sok, 'non-root central config refused' );
+        like( $serr, qr/owned by root/, 'error mentions root ownership' );
+    }
+    unlink("$sys_dir/loop.conf");
+
+    # propose() without existing config uses template and preserves [logs] with existing config
+    my $proposed_new = AAPP::Loop::Config::propose( undef, { antigravity => ['agy-1'], claude => { sonnet => 'sonnet' } } );
+    like( $proposed_new, qr/model_low\s*=\s*agy-1/, 'propose fills starter template model_low' );
+    my $proposed_keep = AAPP::Loop::Config::propose( $cfg, { antigravity => ['test-agy-low'], claude => { sonnet => 'sonnet' } } );
+    like( $proposed_keep, qr{\[logs\]\ndir = \Q$tmp/custom-logs\E}, 'propose preserves [logs].dir' );
+
+    # README.md ini example matches templates/loop/loop.conf.example verbatim and passes Config::load
+    my $tpl_path = AAPP::Loop::Config::template_path();
+    open( my $tfh, '<:utf8', $tpl_path ) or die "read $tpl_path: $!";
+    my $tpl_text = do { local $/; <$tfh> };
+    close($tfh);
+    my ( $tok, $tcfg, $terr ) = AAPP::Loop::Config::load( $tpl_path, explicit => 1 );
+    ok( $tok, 'templates/loop/loop.conf.example passes Config::load' ) or diag($terr);
+
+    open( my $rfh, '<:utf8', 'README.md' ) or die "read README.md: $!";
+    my $readme = do { local $/; <$rfh> };
+    close($rfh);
+    my ($ini_block) = $readme =~ /```ini\r?\n(.*?)\r?\n```/s;
+    my $norm_tpl = $tpl_text =~ s/\s+\z//r;
+    my $norm_ini = ( $ini_block // '' ) =~ s/\s+\z//r;
+    is( $norm_ini, $norm_tpl, 'README.md ini example matches templates/loop/loop.conf.example verbatim' );
 };
 
 done_testing();

@@ -118,9 +118,9 @@ sub main
         return 1;
     }
 
-    # 2. Load config.
+    # 2. Load 3-tier config (central -> per-repo -> cli).
     my $explicit = defined $opts->{config} ? 1 : 0;
-    my ( $cok, $cfg, $cerr ) = AAPP::Loop::Config::load( $opts->{config}, explicit => $explicit );
+    my ( $cok, $cfg, $cerr ) = AAPP::Loop::Config::load( $opts->{config}, repo => $repo, explicit => $explicit );
     if ( !$cok ) {
         print STDERR "aapp-loop: $cerr\n";
         return 1;
@@ -154,8 +154,8 @@ sub main
         $locked = 1;
     }
 
-    my $state = AAPP::Loop::State->new( root => $repo );
-    $state->event( 'run_start', mode => $opts->{mode}, config => $cfg->{path}, explicit => $explicit ? JSON::PP::true : JSON::PP::false );
+    my $state = AAPP::Loop::State->new( root => $repo, log_dir => $cfg->{logs}{dir} );
+    $state->event( 'run_start', mode => $opts->{mode}, config => $cfg->{path}, config_sources => $cfg->{sources}, explicit => $explicit ? JSON::PP::true : JSON::PP::false );
 
     # 5. Auth check for both vendors.
     my $runner = sub { AAPP::Loop::Runner::run( @_, cwd => $repo ) };
@@ -388,7 +388,7 @@ sub main
 
     _release_lock($locked);
     $state->event( 'run_end', exit_code => ( $stop_code ? $stop_code : ( $any_bad ? 1 : 0 ) ) );
-    print $state->format_summary( config_path => $cfg->{path}, explicit_config => $explicit );
+    print $state->format_summary( config_path => $cfg->{path}, config_sources => $cfg->{sources}, explicit_config => $explicit );
 
     return $stop_code if $stop_code;
     return $any_bad ? 1 : 0;
@@ -396,7 +396,7 @@ sub main
 
 # Usage     : my $code = AAPP::Loop::cmd_models($opts, $kit_base)
 # Purpose   : Queries available models from agy and writes a proposed loop.conf to
-#             .plans/pickup/scratch/loop/loop.conf without touching the system file.
+#             the external log dir (<log-root>/<repo-id>/loop.conf) without touching system files.
 # Returns   : 0 on success, 1 on refusal.
 sub cmd_models
 {
@@ -404,7 +404,7 @@ sub cmd_models
     my $repo = Cwd::getcwd();
     my $cfg;
     my $cfg_path = $opts->{config};
-    my ( $cok, $loaded ) = AAPP::Loop::Config::load( $cfg_path, explicit => defined $cfg_path ? 1 : 0 );
+    my ( $cok, $loaded ) = AAPP::Loop::Config::load( $cfg_path, repo => $repo, explicit => defined $cfg_path ? 1 : 0 );
     $cfg = $loaded if $cok;
 
     my $agy_cmd = $cfg ? $cfg->{vendors}{antigravity}{cmd} : 'agy';
@@ -425,14 +425,19 @@ sub cmd_models
     );
 
     my $proposed = AAPP::Loop::Config::propose( $cfg, \%available );
-    my $out_dir  = File::Spec->catdir( $repo, '.plans', 'pickup', 'scratch', 'loop' );
+    my $repo_id  = AAPP::Loop::Kit::repo_id($repo);
+    my $log_root = ( $cfg && $cfg->{logs} && defined $cfg->{logs}{dir} && $cfg->{logs}{dir} ne '' )
+        ? $cfg->{logs}{dir}
+        : AAPP::Loop::State::default_log_root();
+    my $out_dir  = File::Spec->catdir( $log_root, $repo_id );
     File::Path::make_path($out_dir);
     my $out_file = File::Spec->catfile( $out_dir, 'loop.conf' );
     open( my $fh, '>:utf8', $out_file ) or die "write $out_file: $!";
     print {$fh} $proposed;
     close($fh);
 
-    my $dest = AAPP::Loop::Config::default_path();
+    my $dest      = AAPP::Loop::Config::default_path();
+    my $repo_dest = AAPP::Loop::Config::repo_config_path($repo);
     print "Available antigravity models:\n";
     print "  - $_\n" for @$agy_models;
     if ($cfg) {
@@ -445,7 +450,8 @@ sub cmd_models
         }
     }
     print "Proposed config written to: $out_file\n";
-    print "Install with:\n  sudo install -o root -g root -m 644 '$out_file' '$dest'\n";
+    print "Install globally:\n  sudo install -o root -g root -m 644 '$out_file' '$dest'\n";
+    print "Or for this repo ($repo_id):\n  sudo install -D -o root -g root -m 644 '$out_file' '$repo_dest'\n";
     return 0;
 }
 

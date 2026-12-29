@@ -1,0 +1,53 @@
+[roles]
+implementer = antigravity:low
+reviewer    = claude:high
+
+[limits]
+# Max implementer->reviewer rounds per item (1-2). Exceeding leaves findings open (`capped`).
+max_rounds        = 2
+# Max plans/issues to attempt in a single `aapp-loop` run (>= 1). `limit <n>` overrides this.
+max_items         = 5
+# Max attempts per individual turn (implementer, reviewer, or request) on CLI/JSON errors (1-5).
+max_tries         = 3
+# Max batched amendment request turns per item across all rounds (>= 1; uses no round).
+max_request_turns = 3
+# Seconds to wait before retrying a failed turn (>= 0; 0 disables waiting).
+retry_wait        = 60
+# Minimum remaining 5-hour quota (%) required to start a plan (0-100).
+min_quota_plan    = 30
+# Minimum remaining 5-hour quota (%) required to start an issue (0-100).
+min_quota_issue   = 15
+
+[commands]
+allow = aapp commit
+allow = aapp plan commit
+allow = aapp plan status
+allow = aapp help
+allow = aapp review fix
+allow = aapp amend request
+allow = aapp amend status
+allow = aapp amend deviation
+allow = aapp amend withdraw
+allow = aapp issue log
+allow = aapp issue hotfix
+allow = git add
+allow = git status
+allow = git diff
+allow = git show
+allow = git log
+allow = prove
+
+[issues]
+send_notes = false
+
+[vendor.antigravity]
+cmd        = agy
+model_low  = <id from: aapp-loop models>
+model_high = <id from: aapp-loop models>
+
+[vendor.claude]
+cmd         = claude
+model_low   = sonnet
+effort_low  = medium
+model_high  = opus
+effort_high = medium

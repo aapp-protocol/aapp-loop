@@ -8,6 +8,8 @@ use Cwd        ();
 use File::Spec ();
 use File::Temp qw(tempdir);
 use JSON::PP   ();
+use lib        't/lib';
+use AAPP::Loop::TestEnv ();
 use Test::More;
 
 BEGIN {
@@ -17,6 +19,8 @@ BEGIN {
     use_ok('AAPP::Loop');
     AAPP::Loop::Kit::load_kit();
 }
+
+my $TEST_ENV = AAPP::Loop::TestEnv->new();
 
 my $ROOT = Cwd::realpath( File::Spec->catdir( File::Spec->rel2abs(__FILE__), '..', '..' ) );
 my $TPL  = File::Spec->catdir( $ROOT, 'templates', 'loop' );
@@ -45,7 +49,7 @@ subtest 'State events, persistence and summary' => sub {
     $state->event( 'run_start', mode => 'plans', notes => 'MUST NOT BE LOGGED' );
     $state->event( 'task_done', id => 'P-1', task => '1.1', done => 1, total => 3 );
 
-    my $ev_file = File::Spec->catfile( $tmp, '.plans', 'pickup', 'scratch', 'loop', 'events.jsonl' );
+    my $ev_file = $state->{events_file};
     ok( -f $ev_file, 'events.jsonl created' );
     open( my $fh, '<:raw', $ev_file ) or die $!;
     my @lines = <$fh>;
@@ -640,6 +644,26 @@ subtest 'Turn log uniqueness, verdict consistency, and SSH_AUTH_SOCK clearing' =
     ok( $rr_ok && $rr_opts->{rereview}, 'parse_args accepts rereview keyword' );
     my ( $def_ok, $def_opts ) = AAPP::Loop::parse_args( 'plans', 'P-1' );
     ok( $def_ok && !$def_opts->{rereview}, 'rereview defaults to false' );
+};
+
+subtest 'External log layout, fail-closed env, and multi-source summary (P-3)' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    my $st  = AAPP::Loop::State->new( root => $tmp );
+    my $rid = AAPP::Loop::Kit::repo_id($tmp);
+    like( $st->{dir}, qr{\Q$rid\E\z}, 'state dir ends with repo_id' );
+    ok( index( $st->{dir}, $TEST_ENV->state_dir() ) == 0, 'uses isolated XDG_STATE_HOME by default' );
+    like( $st->state_path('P-1'), qr{/state/P-1\.json\z}, 'item state lives under state/<item-id>.json' );
+    ok( !-d File::Spec->catdir( $tmp, '.plans', 'pickup', 'scratch', 'loop' ), 'creates no runtime dir inside repo' );
+
+    my $sum = $st->format_summary( config_sources => [ '/etc/aapp/loop.conf', '/tmp/override.conf' ], explicit_config => 1 );
+    like( $sum, qr{config: /etc/aapp/loop\.conf -> /tmp/override\.conf \(explicit last\)}, 'format_summary prints merged config sources' );
+
+    if ( $> != 0 ) {
+        local $ENV{XDG_STATE_HOME} = '';
+        local $ENV{HOME}           = '';
+        eval { AAPP::Loop::State::default_log_root() };
+        like( $@, qr/cannot resolve log directory/, 'fails closed when unprivileged without XDG_STATE_HOME or HOME' );
+    }
 };
 
 done_testing();

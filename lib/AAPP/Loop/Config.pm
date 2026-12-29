@@ -5,7 +5,8 @@ use warnings;
 use utf8;
 use v5.26;
 
-use File::Spec ();
+use File::Basename ();
+use File::Spec     ();
 
 my %SECTION_KEYS = (
     roles                => { implementer => 1, reviewer => 1 },
@@ -18,8 +19,9 @@ my %SECTION_KEYS = (
         min_quota_plan    => 1,
         min_quota_issue   => 1,
     },
-    commands             => { allow => 1 },
+    commands             => { allow => 1, allow_extra => 1 },
     issues               => { send_notes => 1 },
+    logs                 => { dir => 1 },
     signing              => { format => 1, key => 1, passphrase_cmd => 1 },
     'vendor.antigravity' => { cmd => 1, model_low => 1, model_high => 1 },
     'vendor.claude'      => { cmd => 1, model_low => 1, effort_low => 1, model_high => 1, effort_high => 1 },
@@ -28,48 +30,146 @@ my %SECTION_KEYS = (
 my @REQUIRED_SECTIONS = qw(roles limits commands issues vendor.antigravity vendor.claude);
 
 # Usage     : my $path = AAPP::Loop::Config::default_path()
-# Purpose   : Returns the default system loop.conf path using AAPP::Loop::Kit::sys_conf_dir.
-# Returns   : Absolute path to loop.conf.
+# Purpose   : Returns the central system loop.conf path using AAPP::Loop::Kit::sys_conf_dir.
+# Returns   : Absolute path to <sys_conf_dir>/loop.conf.
 sub default_path
 {
     require AAPP::Loop::Kit;
     return File::Spec->catfile( AAPP::Loop::Kit::sys_conf_dir(), 'loop.conf' );
 }
 
-# Usage     : my ($ok, $cfg, $err) = AAPP::Loop::Config::load($path, explicit => 0|1)
-# Purpose   : Reads, validates ownership (for default path), parses and strictly validates loop.conf.
-#             Fail closed on any missing/unknown key, invalid value, ceiling breach or unsafe allow.
+# Usage     : my $path = AAPP::Loop::Config::repo_config_path($repo_root)
+# Purpose   : Returns the per-repo system loop.conf path under <sys_conf_dir>/loop/<repo-id>/loop.conf.
+# Returns   : Absolute path to per-repo loop.conf.
+sub repo_config_path
+{
+    my ($repo_root) = @_;
+    require AAPP::Loop::Kit;
+    my $id = AAPP::Loop::Kit::repo_id($repo_root);
+    return File::Spec->catfile( AAPP::Loop::Kit::sys_conf_dir(), 'loop', $id, 'loop.conf' );
+}
+
+# Usage     : my $path = AAPP::Loop::Config::template_path()
+# Purpose   : Returns the starter templates/loop/loop.conf.example path.
+# Returns   : Absolute path to loop.conf.example.
+sub template_path
+{
+    my $here = File::Basename::dirname(__FILE__);
+    return File::Spec->catfile( $here, '..', '..', '..', 'templates', 'loop', 'loop.conf.example' );
+}
+
+# Usage     : my ($ok, $cfg, $err) = AAPP::Loop::Config::load($explicit_path, repo => $repo_root, explicit => 0|1)
+# Purpose   : Reads and merges up to three layers (central -> per-repo -> cli), validates ownership
+#             for central and per-repo files, enforces per-layer security rules and forbidden
+#             allow/allow_extra prefixes, tracks key origins and ordered sources, and validates
+#             the merged config.
 # Returns   : (1, \%cfg, undef) on success, or (0, undef, $error).
 sub load
 {
-    my ( $path, %opt ) = @_;
+    my ( $explicit_path, %opt ) = @_;
     my $explicit = $opt{explicit} ? 1 : 0;
-    $path = default_path() if !defined $path || $path eq '';
+    my $repo     = $opt{repo};
 
-    if ( !-f $path || !-r $path ) {
-        return ( 0, undef, "config file '$path': missing or unreadable" );
+    my @layers;
+    push @layers, { name => 'central', path => default_path(), check_owner => 1, required => 0 };
+    if ( defined $repo && $repo ne '' ) {
+        push @layers, { name => 'per-repo', path => repo_config_path($repo), check_owner => 1, required => 0 };
+    }
+    if ( defined $explicit_path && $explicit_path ne '' ) {
+        push @layers, { name => 'cli', path => $explicit_path, check_owner => !$explicit, required => 1 };
     }
 
-    if ( !$explicit ) {
-        my @st = stat($path);
-        return ( 0, undef, "config file '$path': cannot stat: $!" ) unless @st;
-        my ( $mode, $uid ) = @st[ 2, 4 ];
-        if ( $uid != 0 ) {
-            return ( 0, undef, "config file '$path': must be owned by root" );
+    return _load_layers( \@layers, explicit => $explicit );
+}
+
+# Usage     : my ($ok, $cfg, $err) = _load_layers(\@layers, explicit => 0|1)
+# Purpose   : Reads, validates, and merges an ordered list of config layers key-by-key,
+#             tracking key origins and ordered sources. Split out for direct multi-layer tests.
+# Returns   : (1, \%cfg, undef) on success, or (0, undef, $error).
+sub _load_layers
+{
+    my ( $layers, %opt ) = @_;
+    my $explicit = $opt{explicit} ? 1 : 0;
+
+    my %merged;
+    my %origin;
+    my @sources;
+
+    for my $layer (@$layers) {
+        my $p = $layer->{path};
+        if ( !-f $p ) {
+            if ( $layer->{required} ) {
+                return ( 0, undef, "config file '$p': missing or unreadable" );
+            }
+            next;
         }
-        if ( $mode & 0022 ) {
-            return ( 0, undef, "config file '$path': must not be writable by group or others" );
+        if ( !-r $p ) {
+            return ( 0, undef, "config file '$p': missing or unreadable" );
+        }
+
+        if ( $layer->{check_owner} ) {
+            my @st = stat($p);
+            return ( 0, undef, "config file '$p': cannot stat: $!" ) unless @st;
+            my ( $mode, $uid ) = @st[ 2, 4 ];
+            if ( $uid != 0 ) {
+                return ( 0, undef, "config file '$p': must be owned by root" );
+            }
+            if ( $mode & 0022 ) {
+                return ( 0, undef, "config file '$p': must not be writable by group or others" );
+            }
+        }
+
+        my ( $pok, $raw, $perr ) = _parse_ini($p);
+        return ( 0, undef, $perr ) if !$pok;
+
+        # Validate per-layer command entries immediately so forbidden prefixes are caught at every layer.
+        for my $list_key (qw(allow allow_extra)) {
+            next unless exists $raw->{commands}{$list_key};
+            for my $cmd ( @{ $raw->{commands}{$list_key} } ) {
+                if ( !defined $cmd || $cmd eq '' ) {
+                    return ( 0, undef, "config file '$p': empty 'commands.$list_key' entry" );
+                }
+                if ( is_forbidden_allow($cmd) ) {
+                    return ( 0, undef, "config file '$p': 'commands.$list_key' entry '$cmd' permits approving/refusing amendments" );
+                }
+            }
+        }
+
+        push @sources, $p;
+
+        for my $sec ( keys %$raw ) {
+            $merged{$sec} //= {};
+            if ( $sec eq 'commands' ) {
+                if ( exists $raw->{commands}{allow} ) {
+                    # Higher-layer allow replaces the lower layer's list so per-repo can restrict defaults.
+                    $merged{commands}{allow}  = [ @{ $raw->{commands}{allow} } ];
+                    $origin{'commands.allow'} = $p;
+                }
+                if ( exists $raw->{commands}{allow_extra} ) {
+                    # Higher-layer allow_extra appends to the merged allow list.
+                    push @{ $merged{commands}{allow} }, @{ $raw->{commands}{allow_extra} };
+                    $origin{'commands.allow_extra'} = $p;
+                }
+            }
+            else {
+                for my $key ( keys %{ $raw->{$sec} } ) {
+                    $merged{$sec}{$key} = $raw->{$sec}{$key};
+                    $origin{"$sec.$key"} = $p;
+                }
+            }
         }
     }
 
-    my ( $pok, $raw, $perr ) = _parse_ini($path);
-    return ( 0, undef, $perr ) if !$pok;
+    if ( !@sources ) {
+        my $hint = default_path();
+        return ( 0, undef, "no config file found (checked '$hint')" );
+    }
 
-    return _validate( $path, $raw, $explicit );
+    return _validate( $sources[-1], \%merged, $explicit, \@sources, \%origin );
 }
 
 # Usage     : my ($ok, $raw, $err) = _parse_ini($path)
-# Purpose   : Parses loop.conf INI sections and key=value lines; keeps repeated `allow` lines.
+# Purpose   : Parses loop.conf INI sections and key=value lines; keeps repeated allow/allow_extra lines.
 # Returns   : (1, \%sections, undef) or (0, undef, $error).
 sub _parse_ini
 {
@@ -111,8 +211,8 @@ sub _parse_ini
             return ( 0, undef, "config file '$path': unknown key '$section.$key'" );
         }
 
-        if ( $section eq 'commands' && $key eq 'allow' ) {
-            push @{ $data{commands}{allow} }, $val;
+        if ( $section eq 'commands' && ( $key eq 'allow' || $key eq 'allow_extra' ) ) {
+            push @{ $data{commands}{$key} }, $val;
         }
         else {
             $data{$section}{$key} = $val;
@@ -123,19 +223,20 @@ sub _parse_ini
     return ( 1, \%data, undef );
 }
 
-# Usage     : my ($ok, $cfg, $err) = _validate($path, \%raw, $explicit)
+# Usage     : my ($ok, $cfg, $err) = _validate($path, \%raw, $explicit, \@sources, \%origin)
 # Purpose   : Enforces required sections/keys, integer ceilings, role tier rules, boolean parsing,
-#             forbidden allow prefixes and optional [signing] validation.
+#             forbidden allow prefixes, optional [signing] and optional [logs].dir validation.
 # Returns   : (1, \%cfg, undef) or (0, undef, $error).
 sub _validate
 {
-    my ( $path, $raw, $explicit ) = @_;
+    my ( $path, $raw, $explicit, $sources, $origin ) = @_;
 
     for my $sec (@REQUIRED_SECTIONS) {
         if ( !exists $raw->{$sec} ) {
             return ( 0, undef, "config file '$path': missing section [$sec]" );
         }
         for my $key ( sort keys %{ $SECTION_KEYS{$sec} } ) {
+            next if $sec eq 'commands' && $key eq 'allow_extra';
             if ( $sec eq 'commands' && $key eq 'allow' ) {
                 if ( !$raw->{commands}{allow} || !@{ $raw->{commands}{allow} } ) {
                     return ( 0, undef, "config file '$path': missing key 'commands.allow'" );
@@ -208,6 +309,15 @@ sub _validate
         return ( 0, undef, "config file '$path': reviewer tier 'low' cannot be lower than implementer tier 'high'" );
     }
 
+    my $logs = {};
+    if ( exists $raw->{logs} ) {
+        my $dir = $raw->{logs}{dir} // '';
+        if ( $dir eq '' ) {
+            return ( 0, undef, "config file '$path': 'logs.dir' must be non-empty" );
+        }
+        $logs = { dir => $dir };
+    }
+
     my $signing = {};
     if ( exists $raw->{signing} ) {
         my $fmt = $raw->{signing}{format} // '';
@@ -229,11 +339,14 @@ sub _validate
 
     my %cfg = (
         path     => $path,
+        sources  => $sources // [$path],
+        origin   => $origin  // {},
         explicit => $explicit,
         roles    => \%roles,
         limits   => \%limits,
         commands => { allow => [ @{ $raw->{commands}{allow} } ] },
         issues   => { send_notes => $send_notes },
+        logs     => $logs,
         signing  => $signing,
         vendors  => {
             antigravity => { %{ $raw->{'vendor.antigravity'} } },
@@ -291,8 +404,9 @@ sub _resolve_role
 }
 
 # Usage     : my $text = AAPP::Loop::Config::propose($existing_cfg, \%available_models)
-# Purpose   : Builds a complete proposed loop.conf text keeping existing choices/limits,
-#             listing available model ids as comments and marking any missing model.
+# Purpose   : Builds a complete proposed loop.conf text from templates/loop/loop.conf.example
+#             (when no existing config is passed) or preserving existing choices, [logs], and
+#             [signing], listing available model ids as comments and marking any missing model.
 # Returns   : String content for the proposed loop.conf.
 sub propose
 {
@@ -307,57 +421,46 @@ sub propose
     my $claude_comments = join( "\n", map { "# available: $_ -> $claude_avail->{$_}" } sort keys %$claude_avail );
     $claude_comments = "# available: (none)" if $claude_comments eq '';
 
-    my $impl = $cfg ? $cfg->{roles}{implementer}{raw} : '';
-    my $rev  = $cfg ? $cfg->{roles}{reviewer}{raw}    : '';
+    if ( !$cfg ) {
+        my $tpl = template_path();
+        open( my $fh, '<:utf8', $tpl ) or die "AAPP::Loop::Config::propose: cannot read template '$tpl': $!";
+        my $text = do { local $/; <$fh> };
+        close($fh);
 
-    my $l = $cfg ? $cfg->{limits} : {
-        max_rounds        => 2,
-        max_items         => 5,
-        max_tries         => 3,
-        max_request_turns => 3,
-        retry_wait        => 60,
-        min_quota_plan    => 30,
-        min_quota_issue   => 15,
-    };
+        my $agy_low  = $agy_avail->[0]  // '<id from: aapp-loop models>';
+        my $agy_high = $agy_avail->[-1] // '<id from: aapp-loop models>';
+        $text =~ s/^(\[vendor\.antigravity\]\r?\n)/$1$agy_comments\n/m;
+        $text =~ s/^(model_low\s*=\s*)<id from: aapp-loop models>$/$1$agy_low/m;
+        $text =~ s/^(model_high\s*=\s*)<id from: aapp-loop models>$/$1$agy_high/m;
+        $text =~ s/^(\[vendor\.claude\]\r?\n)/$1$claude_comments\n/m;
+        return $text;
+    }
 
-    my $allow_lines = $cfg
-        ? join( "\n", map { "allow = $_" } @{ $cfg->{commands}{allow} } )
-        : join( "\n",
-            'allow = aapp commit',
-            'allow = aapp plan commit',
-            'allow = aapp plan status',
-            'allow = aapp help',
-            'allow = aapp review fix',
-            'allow = aapp amend request',
-            'allow = aapp amend status',
-            'allow = aapp amend deviation',
-            'allow = aapp amend withdraw',
-            'allow = aapp issue log',
-            'allow = aapp issue hotfix',
-            'allow = git add',
-            'allow = git status',
-            'allow = git diff',
-            'allow = git show',
-            'allow = git log',
-            'allow = prove',
-        );
+    my $impl = $cfg->{roles}{implementer}{raw} // '';
+    my $rev  = $cfg->{roles}{reviewer}{raw}    // '';
+    my $l    = $cfg->{limits};
+    my $allow_lines = join( "\n", map { "allow = $_" } @{ $cfg->{commands}{allow} } );
+    my $sn = $cfg->{issues}{send_notes} ? 'true' : 'false';
 
-    my $sn = ( $cfg && $cfg->{issues}{send_notes} ) ? 'true' : 'false';
+    my $agy_cmd       = $cfg->{vendors}{antigravity}{cmd};
+    my $agy_low       = $cfg->{vendors}{antigravity}{model_low};
+    my $agy_high      = $cfg->{vendors}{antigravity}{model_high};
+    my $agy_low_line  = ( !$agy_set{$agy_low}  ? "# MISSING: $agy_low\n"  : '' ) . "model_low  = $agy_low";
+    my $agy_high_line = ( !$agy_set{$agy_high} ? "# MISSING: $agy_high\n" : '' ) . "model_high = $agy_high";
 
-    my $agy_cmd       = $cfg ? $cfg->{vendors}{antigravity}{cmd}        : 'agy';
-    my $agy_low       = $cfg ? $cfg->{vendors}{antigravity}{model_low}  : ( $agy_avail->[0] // '<id from: aapp-loop models>' );
-    my $agy_high      = $cfg ? $cfg->{vendors}{antigravity}{model_high} : ( $agy_avail->[-1] // '<id from: aapp-loop models>' );
-    my $agy_low_line  = ( $cfg && !$agy_set{$agy_low} ? "# MISSING: $agy_low\n" : '' ) . "model_low  = $agy_low";
-    my $agy_high_line = ( $cfg && !$agy_set{$agy_high} ? "# MISSING: $agy_high\n" : '' ) . "model_high = $agy_high";
+    my $cl_cmd  = $cfg->{vendors}{claude}{cmd};
+    my $cl_low  = $cfg->{vendors}{claude}{model_low};
+    my $cl_el   = $cfg->{vendors}{claude}{effort_low};
+    my $cl_high = $cfg->{vendors}{claude}{model_high};
+    my $cl_eh   = $cfg->{vendors}{claude}{effort_high};
 
-    my $cl_cmd  = $cfg ? $cfg->{vendors}{claude}{cmd}         : 'claude';
-    my $cl_low  = $cfg ? $cfg->{vendors}{claude}{model_low}   : 'sonnet';
-    my $cl_el   = $cfg ? $cfg->{vendors}{claude}{effort_low}  : 'medium';
-    my $cl_high = $cfg ? $cfg->{vendors}{claude}{model_high}  : 'opus';
-    my $cl_eh   = $cfg ? $cfg->{vendors}{claude}{effort_high} : 'medium';
+    my $logs_block = '';
+    if ( $cfg->{logs} && defined $cfg->{logs}{dir} && $cfg->{logs}{dir} ne '' ) {
+        $logs_block = "\n[logs]\ndir = $cfg->{logs}{dir}\n";
+    }
 
     my $signing_block = '';
-    if ( $cfg && $cfg->{signing} && $cfg->{signing}{format} ) {
+    if ( $cfg->{signing} && $cfg->{signing}{format} ) {
         my $s = $cfg->{signing};
         $signing_block = "\n[signing]\nformat = $s->{format}\nkey = $s->{key}\n";
         $signing_block .= "passphrase_cmd = $s->{passphrase_cmd}\n" if defined $s->{passphrase_cmd};
@@ -382,7 +485,7 @@ $allow_lines
 
 [issues]
 send_notes = $sn
-$signing_block
+$logs_block$signing_block
 [vendor.antigravity]
 $agy_comments
 cmd        = $agy_cmd

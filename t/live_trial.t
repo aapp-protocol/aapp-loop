@@ -7,6 +7,8 @@ use v5.26;
 use Cwd        ();
 use File::Spec ();
 use File::Temp qw(tempdir);
+use lib        't/lib';
+use AAPP::Loop::TestEnv ();
 use Test::More;
 
 BEGIN {
@@ -14,6 +16,8 @@ BEGIN {
     use_ok('AAPP::Loop::Config');
     AAPP::Loop::Kit::load_kit();
 }
+
+my $TEST_ENV = AAPP::Loop::TestEnv->new();
 
 my $ROOT   = Cwd::realpath( File::Spec->catdir( File::Spec->rel2abs(__FILE__), '..', '..' ) );
 my $SCRIPT = File::Spec->catfile( $ROOT, 'scripts', 'live-trial' );
@@ -63,6 +67,7 @@ subtest 'setup amend scenario and marker-guarded clean' => sub {
     my ( $cok, $cfg, $cerr ) = AAPP::Loop::Config::load( $conf, explicit => 1 );
     ok( $cok, 'generated loop.conf passes AAPP::Loop::Config::load' ) or diag($cerr);
     is( $cfg->{signing}{format}, 'ssh', 'signing format is ssh' );
+    is( $cfg->{logs}{dir}, File::Spec->catdir( $trial, 'logs' ), 'generated loop.conf sets [logs].dir inside trial dir' );
 
     open( my $pfh, '<:utf8', File::Spec->catfile( $repo, '.plans', 'current', 'P1-shout-suffix.md' ) ) or die;
     my $plan = do { local $/; <$pfh> };

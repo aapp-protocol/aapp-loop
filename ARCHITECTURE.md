@@ -112,7 +112,8 @@ CLI args -> Pre-flight -> Collect queue (issues before plans for `all`)
 ### Kit Reuse & Local Records (`Item.pm`, `State.pm`)
 - Plan headers (`Base`), §3 task counts/open tasks, and §2/§4 section text are read through the kit's `AAPP::Doc::Plan` / `AAPP::Doc::Head` rather than custom regexes.
 - `json` output from `aapp` is decoded with `JSON::PP->new->decode` (not `decode_json`) because `Runner.pm` already decodes stdout into Perl characters.
-- All loop records live locally under `.plans/pickup/scratch/loop/` (`events.jsonl`, `item-<id>.json`, `turns/<id>-r<round>-<role>-t<try>.log`). Issue notes and passphrases are never written to `events.jsonl`.
+- All loop records live outside the repository under `<log-root>/<repo-id>/` (`events.jsonl`, `state/<item-id>.json`, `turns/<id>-r<round>-<role>-t<try>.log`). Default `<log-root>` is `/var/log/aapp-loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop` (falling back to `$HOME/.local/state/aapp/loop`), overridable via `[logs].dir`. Issue notes and passphrases are never written to `events.jsonl`.
+- Configuration merges up to three layers key-by-key in order: `<sys_conf_dir>/loop.conf` → `<sys_conf_dir>/loop/<repo-id>/loop.conf` → explicit CLI `config <path>`. `[commands].allow` replaces lower layers; `[commands].allow_extra` appends.
 
 ### Limits & Stop Rules
 - `max_rounds` (1–2), `max_tries` (1–5), `max_request_turns` (≥ 1, per item, batched per turn, does not consume a round), `max_items` (≥ 1), `min_quota_plan` / `min_quota_issue` (0–100%).
