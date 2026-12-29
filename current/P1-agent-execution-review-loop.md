@@ -410,6 +410,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 
 ### Amendments
 - **DEV-1** 2026-12-28 · `lib/AAPP/Loop/Config.pm` · Add allow = aapp help to proposed loop.conf list (AGENTS.md directs running aapp help before first verb use; F37)
+- **DEV-2** 2026-12-29 · `lib/AAPP/Loop.pm` · Claude has no model-list command and /usage requires a live turn; skip Claude model pre-flight/models query and read quota from rate_limit_event (F42)
 
 ---
 
