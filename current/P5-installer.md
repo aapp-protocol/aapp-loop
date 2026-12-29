@@ -28,8 +28,9 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
   - Installs into `<system_prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`, owned by `<loop_user>`, world-readable, owner-writable only — never writable by `<agent_user>`) with a symlink at `<system_prefix>/bin/aapp-loop` (default `/usr/local/bin/aapp-loop`), matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp`.
   - Checks that `aapp` is installed before proceeding: prefers system kit at `<system_prefix>/share/aapp-kit`; **refuses by default** if only a `develop` checkout or home install is found, unless explicit `allow-dev-kit` is passed (which prints a warning naming the kit path). `dry-run` always reports the detected kit.
   - Atomic replace matching P-263: stage into a sibling directory, verify no symlinks and strip setuid/setgid/foreign write bits, rename old aside, rename new in, roll back on failure.
+  - **Source mode:** defaults to the local checkout (works offline and before the first release tag). Optional `from <url-or-path>` fetches a release tarball via `curl` (falling back to `wget`) or reads a local `.tar.gz`, verifies optional `sha256 <hex>` via core `Digest::SHA` (failing closed on mismatch), extracts with `tar -xzf` into the staging directory, and runs the same symlink/permission checks before atomic swap.
 - **Subcommands (bare tokens):**
-  - `install [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]`
+  - `install [from <url-or-path>] [sha256 <hex>] [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]`
   - `uninstall [prefix <dir>] [dry-run]` — removes `<prefix>/share/aapp-loop`, `<prefix>/bin/aapp-loop` (only if it symlinks into `<prefix>/share/aapp-loop`), and `/etc/sudoers.d/aapp-loop`, while **leaving users, `<sysconf>/loop.conf`, `<sysconf>/loop/`, and `<logroot>` intact** for safety.
   - `dry-run` prints every action it would take without requiring root or modifying the host.
 - **Idempotent steps performed by `install`:**
@@ -53,10 +54,10 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Installer Script
-- [ ] Task 1.1: Create `scripts/install` (Perl 5.26+, executable `0755`) implementing idempotent `install`, safe `uninstall` (keeping users/configs/logs), and `dry-run` with bare-token options, P-263 kit check (`allow-dev-kit`), user/group creation, atomic staged install to `<prefix>/share/aapp-loop` + `<prefix>/bin/aapp-loop` symlink, non-clobbering `loop.conf`, `visudo -cf` validated sudoers rule (`!use_pty`), and log dir setup.
+- [ ] Task 1.1: Create `scripts/install` (Perl 5.26+, executable `0755`) implementing idempotent `install` (local checkout or optional `from <url-or-path>` tarball with `sha256` verification via core `Digest::SHA`, `curl`/`wget` fetch, `tar -xzf` extract), safe `uninstall` (keeping users/configs/logs), and `dry-run` with bare-token options, P-263 kit check (`allow-dev-kit`), user/group creation, atomic staged install to `<prefix>/share/aapp-loop` + `<prefix>/bin/aapp-loop` symlink, non-clobbering `loop.conf`, `visudo -cf` validated sudoers rule (`!use_pty`), and log dir setup.
 
 ### Phase 2: Verification & Documentation
-- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, permissions, `!use_pty`, `/usr/bin/env`, `/bin/kill`, `uninstall` plan), kit check (`allow-dev-kit`), and non-root refusal without `dry-run`; run `prove -lr t/`.
+- [ ] Task 2.1: Add `t/installer.t` testing argument parsing, `dry-run` output (users, permissions, `!use_pty`, `/usr/bin/env`, `/bin/kill`, `uninstall` plan), local `.tar.gz` `from`/`sha256` verification (valid + mismatch fail-closed), kit check (`allow-dev-kit`), and non-root refusal without `dry-run`; run `prove -lr t/`.
 - [ ] Task 2.2: Add the **Installation** section to `README.md` and update `.agents/CODEMAP.md`.
 
 ---
@@ -88,3 +89,4 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 * **2026-12-29:** Drafted from `pickup.md` ("Installer and packaging script") after P-4 landed.
 * **2026-12-29:** Aligned with `agent-planning-kit` P-263 system install layout (`/usr/local/share/aapp-loop`, `/usr/local/bin/aapp-loop` symlink, `AAPP_SYSTEM_PREFIX`, atomic rename-in, `aapp` installed check) and added Question 4 regarding `aapp develop` / home installs.
 * **2026-12-29:** Resolved Questions 1–4: Perl 5.26+, `/usr/local/share/aapp-loop` + `/usr/local/bin/aapp-loop` symlink, safe `uninstall` (keeps users/configs/logs), and refuse missing system kit by default with `allow-dev-kit` override.
+* **2026-12-29:** Added optional `from <url-or-path>` and `sha256 <hex>` release-tarball support (`curl`/`wget`, core `Digest::SHA`, `tar -xzf`) feeding the same P-263 staged atomic install.
