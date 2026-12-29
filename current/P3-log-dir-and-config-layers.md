@@ -149,4 +149,5 @@ After P-1 and P-2 landed, two operational gaps remain:
 
 ## 🔍 7. Implementation Review
 - **F1** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/Kit.pm` · repo_id() uses 12 hex chars (line 129) and strips dots from basename (line 125), deviating from §2 A (<sanitized-basename>-<first-8-hex-of-sha256> keeping [A-Za-z0-9._-]) without a logged deviation; align Kit.pm, README.md, and t/loop_config.t — open
+- **F2** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/State.pm` · state_path() writes state/item-<id>.json (line 110) instead of state/<item-id>.json as specified in §2 B, Task 2.1, and §5 Q4; align State.pm, t/loop.t, and ARCHITECTURE.md — open
 
