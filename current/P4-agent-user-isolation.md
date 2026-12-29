@@ -40,7 +40,8 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
   - Create a short-lived socket directory (`chmod 0750`, owned by loop user / shared group) and socket (`chmod 0660`).
   - Listen for simple length-prefixed sign requests (max payload size e.g. 64 KiB, only `ssh` or `openpgp` detach-sign of a git commit/tag object, never arbitrary commands or key export).
   - Serve requests only for the duration of the turn (bounded by `max_signs_per_turn`), then close and unlink the socket and directory on turn exit or `INT`/`TERM`.
-- `aapp-agent` receives **no** private key path, **no** `AAPP_LOOP_PASSPHRASE_CMD`, and **no** `SSH_AUTH_SOCK`. Instead, its `GIT_CONFIG_COUNT` points `gpg.ssh.program` (for SSH) or `gpg.program` (for OpenPGP) to `libexec/sign-client` with `AAPP_LOOP_SIGN_SOCK=<sock-path>`.
+- **Implementer turns only:** receive **no** private key path, **no** `AAPP_LOOP_PASSPHRASE_CMD`, and **no** `SSH_AUTH_SOCK`. Instead, their `GIT_CONFIG_COUNT` points `gpg.ssh.program` (for SSH) or `gpg.program` (for OpenPGP) to `libexec/sign-client` with `AAPP_LOOP_SIGN_SOCK=<sock-path>` (since implementers run `aapp commit` and `aapp plan commit`).
+- **Reviewer & request turns:** run as `agent_user` with **no signing socket** at all; `aapp-loop` itself runs and signs `aapp review flag` and `aapp amend approve|refuse` commits in `.plans` under its own key after parsing the JSON output.
 - `libexec/sign-client` connects to `AAPP_LOOP_SIGN_SOCK`, sends the git payload to sign, and writes the returned signature to stdout/file exactly as `git` expects.
 
 ### C. Running Vendor CLIs as `agent_user` (`AAPP::Loop::Runner`)
@@ -106,9 +107,9 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
   - Option B: Core Perl UID/GID drop (`POSIX::setgid` / `POSIX::setuid`) when `aapp-loop` starts as root and drops privileges.
   - Option C: Support `sudo -n -u` by default (never requiring `aapp-loop` itself to run as root).
 * [ ] **Question 2:** What default cap fits `max_signs_per_turn`? (e.g. `20` signing calls per turn, max payload `64 KiB`.)
-* [ ] **Question 3:** Should **reviewer / request turns** also run through `SignProxy`, or only **implementer turns** (since reviewers only read/report JSON and never commit)?
+* [x] **Question 3:** Should **reviewer / request turns** also run through `SignProxy`, or only **implementer turns** (since reviewers only read/report JSON and never commit)? — **Decision:** Only **implementer turns** get `SignProxy`. Reviewer and request turns run with no signing socket; `aapp-loop` itself commits and signs `aapp review flag` and `aapp amend approve|refuse` in `.plans`.
 
 ---
 
 ## 📦 6. Change Log & Refinement History
-* **2026-12-29:** Digested from `pickup.md` ("Dedicated OS user and agent isolation") using pure Unix two-user split and a narrow local `IO::Socket::UNIX` signing helper.
+* **2026-12-29:** Resolved Question 3: `SignProxy` is exposed only to implementer turns; reviewer and request turns run with no signing socket, while `aapp-loop` signs `.plans` commits (`review flag`, `amend approve|refuse`) directly.
