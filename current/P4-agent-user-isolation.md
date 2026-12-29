@@ -45,7 +45,8 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 - `libexec/sign-client` connects to `AAPP_LOOP_SIGN_SOCK`, sends the git payload to sign, and writes the returned signature to stdout/file exactly as `git` expects.
 
 ### C. Running Vendor CLIs as `agent_user` (`AAPP::Loop::Runner`)
-- Spawn mechanism decided in Question 1 (`sudo -n -u <agent_user>` vs direct UID/GID drop when started as root).
+- Spawn vendor CLIs via `sudo -n -u <agent_user>` (with `aapp-loop` running as its own unprivileged user and a narrow `/etc/sudoers.d/aapp-loop` rule; user creation and sudoers setup belong to the installer pickup item).
+- Fail closed if `sudo -n` exits non-zero or prompts for a password.
 - Strip sensitive environment variables (`AAPP_LOOP_PASSPHRASE_CMD`, `AAPP_LOOP_PASSPHRASE_BIN`, `SSH_AUTH_SOCK`, `SSH_ASKPASS`, `GPG_AGENT_INFO`) from the agent turn environment.
 - Set `HOME` and `XDG_*` to `agent_user`'s own minimal home directory so vendor CLI tokens resolve cleanly without touching the caller's `$HOME`.
 
@@ -102,10 +103,7 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-* [ ] **Question 1:** How should `Runner.pm` switch to `agent_user`?
-  - Option A: `sudo -n -u <agent_user>` (works when `aapp-loop` runs as unprivileged `aapp-loop` user with a narrow `/etc/sudoers.d/aapp-loop` rule).
-  - Option B: Core Perl UID/GID drop (`POSIX::setgid` / `POSIX::setuid`) when `aapp-loop` starts as root and drops privileges.
-  - Option C: Support `sudo -n -u` by default (never requiring `aapp-loop` itself to run as root).
+* [x] **Question 1:** How should `Runner.pm` switch to `agent_user`? — **Decision:** Option A — `sudo -n -u <agent_user>` with `aapp-loop` running unprivileged as its own user (smallest blast radius). The installer pickup item creates `aapp-loop`, `aapp-agent`, the shared group, and the tight `/etc/sudoers.d/aapp-loop` rule.
 * [x] **Question 2:** What default cap fits `max_signs_per_turn`? (e.g. `20` signing calls per turn, max payload `64 KiB`.) — **Decision:** Keep `64 KiB` max payload; default `max_signs_per_turn` to `max(20, open_tasks * 3 + 4)` for plans (`20` for issues) unless explicitly overridden in `[isolation]`.
 * [x] **Question 3:** Should **reviewer / request turns** also run through `SignProxy`, or only **implementer turns** (since reviewers only read/report JSON and never commit)? — **Decision:** Only **implementer turns** get `SignProxy`. Reviewer and request turns run with no signing socket; `aapp-loop` itself commits and signs `aapp review flag` and `aapp amend approve|refuse` in `.plans`.
 
@@ -115,3 +113,4 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 * **2026-12-29:** Digested from `pickup.md` ("Dedicated OS user and agent isolation") using pure Unix two-user split and a narrow local `IO::Socket::UNIX` signing helper.
 * **2026-12-29:** Resolved Question 3: `SignProxy` is exposed only to implementer turns; reviewer and request turns run with no signing socket, while `aapp-loop` signs `.plans` commits (`review flag`, `amend approve|refuse`) directly.
 * **2026-12-29:** Resolved Question 2: keep `64 KiB` max payload; when `max_signs_per_turn` is unset, scale with plan task count (`max(20, open_tasks * 3 + 4)` for plans, `20` for issues).
+* **2026-12-29:** Resolved Question 1: use `sudo -n -u <agent_user>` with unprivileged `aapp-loop` user (user/group/sudoers creation handled by the installer pickup item).
