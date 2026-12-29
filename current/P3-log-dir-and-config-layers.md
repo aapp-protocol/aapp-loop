@@ -4,12 +4,12 @@
 * **Target Issue:** none
 * **Plan ID:** P-3
 * **Changelog:** Changed: Move runtime logs outside the repo and support 3-tier loop.conf lookup
-* **Commit Mode:** atomic
+* **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
 * **Base:** `b8e024c` (develop)
 * **Worktree:** .workspace/P3 (plan/P3-log-dir-and-config-layers)
-* **Commits:** none
+* **Commits:** `5217bc6`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
@@ -139,6 +139,7 @@ After P-1 and P-2 landed, two operational gaps remain:
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Commit Mode switched to microcommits (config) for 5217bc6.
 * **2026-12-29:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-29:** Drafted after P-2 landed to give logs a proper home outside the repo and support 3-tier `loop.conf` lookup.
 * **2026-12-29:** Resolved Questions 1 & 3: both central and per-repo configs live under `<sys_conf_dir>` (`<sys_conf_dir>/loop.conf` and `<sys_conf_dir>/loop/<repo-id>/loop.conf`), root-owned and out of agents' reach; only explicit `config <path>` skips the ownership check.
