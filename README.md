@@ -21,6 +21,20 @@ aapp-loop models              [ config <path> ] [ kit <path> ]
 - `issues`: runs named issues, else the work queue (plan blockers first).
 - `all`: runs issues, then plans.
 - `rereview`: forces a fresh review even when `HEAD` already passed Gate B clean (by default, the reviewer is skipped on an already-clean commit; history in `§7`, `events.jsonl`, and `turns/*.log` is preserved).
+
+## Live Trial Helper (`scripts/live-trial`)
+
+Create, run, and safely clean a throwaway SSH-signed AAPP repository for live verification with real vendor CLIs:
+
+```text
+scripts/live-trial setup [ dir <path> ] [ scenario plan|issue|both|amend ] [ impl <vendor>:<model> ] [ rev <vendor>:<model> ]
+scripts/live-trial run   [ dir <path> ] [ mode plans|issues|all ] [ rereview ]
+scripts/live-trial clean [ dir <path> ]
+```
+
+- Default `dir` is `aapp-loop-trial` under the system temp directory; default `scenario` is `both` (1 queued issue + 1 frozen queued plan).
+- `amend` seeds a plan that needs `fmt.pl` while omitting it from Target Files so you can test `aapp amend request`.
+- `clean` refuses to remove any directory without the `.aapp-loop-trial` marker file.
 - `models`: queries available models, prints configured role status (`ok` / `MISSING`), and writes a proposed `loop.conf` to `.plans/pickup/scratch/loop/loop.conf` with a `sudo install` command. It never writes the system file itself.
 
 Exit codes: `0` when all items end `done`, `implemented`, `ready-to-close`, or `skipped`; `1` on refusal or any other outcome; `130` on Ctrl-C.

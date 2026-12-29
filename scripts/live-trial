@@ -1,0 +1,478 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+use v5.26;
+
+use Cwd            ();
+use File::Basename ();
+use File::Path     ();
+use File::Spec     ();
+
+my $SCRIPT_DIR = Cwd::realpath( File::Basename::dirname(__FILE__) );
+my $LOOP_BIN   = Cwd::realpath( File::Spec->catfile( $SCRIPT_DIR, '..', 'aapp-loop' ) );
+my $MARKER     = '.aapp-loop-trial';
+
+# Usage     : my $dir = default_dir()
+# Purpose   : Returns the default throwaway trial directory under the system temp dir.
+# Returns   : Directory path string.
+sub default_dir
+{
+    return File::Spec->catdir( File::Spec->tmpdir(), 'aapp-loop-trial' );
+}
+
+# Usage     : run_cmd(\@cmd, $cwd)
+# Purpose   : Runs a command and dies with context on non-zero exit.
+# Returns   : 1 on success.
+sub run_cmd
+{
+    my ( $cmd, $cwd ) = @_;
+    my $orig = Cwd::getcwd();
+    if ( defined $cwd ) {
+        chdir($cwd) or die "live-trial: cannot chdir '$cwd': $!\n";
+    }
+    my $rc = system(@$cmd);
+    chdir($orig) if defined $cwd;
+    if ( $rc != 0 ) {
+        die "live-trial: command failed (@$cmd), exit " . ( $rc >> 8 ) . "\n";
+    }
+    return 1;
+}
+
+# Usage     : write_file($path, $content)
+# Purpose   : Writes UTF-8 content to a file, creating parent directories as needed.
+# Returns   : 1 on success.
+sub write_file
+{
+    my ( $path, $content ) = @_;
+    my $dir = File::Basename::dirname($path);
+    File::Path::make_path($dir) unless -d $dir;
+    open( my $fh, '>:utf8', $path ) or die "live-trial: cannot write '$path': $!\n";
+    print {$fh} $content;
+    close($fh);
+    return 1;
+}
+
+# Usage     : my ($ok, $opts, $err) = parse_args(@argv)
+# Purpose   : Parses bare-token arguments for setup, run, and clean subcommands.
+# Returns   : (1, \%opts, undef) or (0, undef, $error).
+sub parse_args
+{
+    my (@argv) = @_;
+    return ( 0, undef, 'usage: scripts/live-trial (setup|run|clean) [dir <path>] [scenario plan|issue|both|amend] [impl <vendor>:<model>] [rev <vendor>:<model>] [mode plans|issues|all] [rereview]' )
+        unless @argv;
+
+    my $cmd = shift @argv;
+    unless ( $cmd eq 'setup' || $cmd eq 'run' || $cmd eq 'clean' ) {
+        return ( 0, undef, "unknown subcommand '$cmd' (expected: setup, run, clean)" );
+    }
+
+    my %opts = (
+        cmd      => $cmd,
+        dir      => default_dir(),
+        scenario => 'both',
+        impl     => 'claude:<model-from-aapp-loop-models>',
+        rev      => 'antigravity:<model-from-aapp-loop-models>',
+        mode     => 'all',
+        rereview => 0,
+    );
+
+    while (@argv) {
+        my $tok = shift @argv;
+        if ( $tok eq 'dir' ) {
+            my $v = shift @argv;
+            return ( 0, undef, 'dir requires a path' ) unless defined $v && $v ne '';
+            $opts{dir} = $v;
+        }
+        elsif ( $tok eq 'scenario' ) {
+            my $v = shift @argv;
+            return ( 0, undef, "invalid scenario '" . ( $v // '' ) . "' (expected: plan, issue, both, amend)" )
+                unless defined $v && $v =~ /\A(?:plan|issue|both|amend)\z/;
+            $opts{scenario} = $v;
+        }
+        elsif ( $tok eq 'impl' ) {
+            my $v = shift @argv;
+            return ( 0, undef, 'impl requires <vendor>:<model>' ) unless defined $v && $v =~ /:/;
+            $opts{impl} = $v;
+        }
+        elsif ( $tok eq 'rev' ) {
+            my $v = shift @argv;
+            return ( 0, undef, 'rev requires <vendor>:<model>' ) unless defined $v && $v =~ /:/;
+            $opts{rev} = $v;
+        }
+        elsif ( $tok eq 'mode' ) {
+            my $v = shift @argv;
+            return ( 0, undef, "invalid mode '" . ( $v // '' ) . "' (expected: plans, issues, all)" )
+                unless defined $v && $v =~ /\A(?:plans|issues|all)\z/;
+            $opts{mode} = $v;
+        }
+        elsif ( $tok eq 'rereview' ) {
+            $opts{rereview} = 1;
+        }
+        else {
+            return ( 0, undef, "unknown argument '$tok'" );
+        }
+    }
+
+    return ( 1, \%opts, undef );
+}
+
+# Usage     : do_setup(\%opts)
+# Purpose   : Creates or resets a throwaway SSH-signed AAPP repository and loop.conf.
+# Returns   : 0 on success.
+sub do_setup
+{
+    my ($opts) = @_;
+    my $dir    = $opts->{dir};
+    my $repo   = File::Spec->catdir( $dir, 'repo' );
+    my $key    = File::Spec->catfile( $dir, 'loop_ed25519' );
+    my $conf   = File::Spec->catfile( $dir, 'loop.conf' );
+    my $mark   = File::Spec->catfile( $dir, $MARKER );
+
+    if ( -e $dir && !-f $mark ) {
+        die "live-trial: refusing to overwrite '$dir' (missing $MARKER marker)\n";
+    }
+    File::Path::remove_tree($dir) if -d $dir;
+    File::Path::make_path($repo);
+    write_file( $mark, "aapp-loop-trial\n" );
+
+    run_cmd( [ 'ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'aapp-loop-trial', '-f', $key ] );
+    chmod( 0600, $key ) or die "live-trial: chmod 600 '$key': $!\n";
+
+    run_cmd( [ 'git', 'init', '-q', '-b', 'develop' ], $repo );
+    run_cmd( [ 'git', 'config', 'user.name', 'Loop Trial' ], $repo );
+    run_cmd( [ 'git', 'config', 'user.email', 'trial@example.invalid' ], $repo );
+    run_cmd( [ 'git', 'config', 'gpg.format', 'ssh' ], $repo );
+    run_cmd( [ 'git', 'config', 'user.signingkey', $key ], $repo );
+    run_cmd( [ 'git', 'config', 'commit.gpgsign', 'yes' ], $repo );
+
+    write_file( File::Spec->catfile( $repo, 'greet.pl' ), <<'PL' );
+use strict;
+use warnings;
+
+sub greet {
+    my ($name) = @_;
+    $name = 'world' if !defined $name || $name eq '';
+    return "hello, $name";
+}
+
+sub farewell {
+    my ($name) = @_;
+    $name = 'world' if !defined $name || $name eq '';
+    return "goodbye $name";
+}
+
+1;
+PL
+
+    if ( $opts->{scenario} eq 'amend' ) {
+        write_file( File::Spec->catfile( $repo, 'fmt.pl' ), <<'PL' );
+use strict;
+use warnings;
+
+sub wrap_text {
+    my ($text) = @_;
+    return uc($text);
+}
+
+1;
+PL
+    }
+
+    write_file( File::Spec->catfile( $repo, 't', 'greet.t' ), <<'T' );
+use strict;
+use warnings;
+use Test::More;
+require './greet.pl';
+is(greet('ada'), 'hello, ada', 'greet named');
+is(greet(''), 'hello, world', 'greet empty');
+is(farewell('ada'), 'goodbye ada', 'farewell current');
+done_testing();
+T
+
+    write_file( File::Spec->catfile( $repo, 'CHANGELOG.md' ), "# Changelog\n\n## [Unreleased]\n" );
+    write_file( File::Spec->catfile( $repo, '.gitignore' ), ".plans/\n.agents/\n.claude/\n.workspace/\n" );
+
+    my @initial = ( 'greet.pl', 't/greet.t', 'CHANGELOG.md', '.gitignore' );
+    push @initial, 'fmt.pl' if $opts->{scenario} eq 'amend';
+    run_cmd( [ 'git', 'add', @initial ], $repo );
+    run_cmd( [ 'git', 'commit', '-q', '-m', 'chore: initial trial fixtures' ], $repo );
+
+    run_cmd( [ 'aapp', 'init' ], $repo );
+    run_cmd( [ 'git', 'add', '.gitignore', '.gitattributes', 'ARCHITECTURE.md' ], $repo );
+    run_cmd( [ 'git', 'commit', '-q', '-m', 'chore: commit aapp init files' ], $repo );
+
+    run_cmd( [ 'git', 'config', 'aapp.testCommand', 'prove -lr t/' ], $repo );
+    run_cmd( [ 'git', 'config', 'aapp.planWorktrees', 'on' ], $repo );
+    run_cmd( [ 'git', 'config', 'aapp.governance', 'autonomous' ], $repo );
+    run_cmd( [ 'git', 'config', 'aapp.issueAutoClose', 'yes' ], $repo );
+    run_cmd( [ 'git', 'config', 'aapp.aiAttribution', 'lax' ], $repo );
+
+    if ( $opts->{scenario} eq 'issue' || $opts->{scenario} eq 'both' ) {
+        run_cmd( [ 'aapp', 'issue', 'log', 'Low', 'CORE', 'file', 'greet.pl', "farewell() omits comma: returns 'goodbye name' instead of 'goodbye, name'" ], $repo );
+        run_cmd( [ 'aapp', 'issue', 'queue', '1' ], $repo );
+    }
+
+    if ( $opts->{scenario} eq 'plan' || $opts->{scenario} eq 'both' ) {
+        run_cmd( [ 'aapp', 'plan', 'draft', 'shout-helper' ], $repo );
+        write_file( File::Spec->catfile( $repo, '.plans', 'current', 'P1-shout-helper.md' ), <<'MD' );
+# 🗺️ Plan P-1: Shout Helper
+* **Created:** 2026-12-29
+* **Last Refined:** 2026-12-29
+* **Target Issue:** none
+* **Plan ID:** P-1
+* **Changelog:** Added: Add shout($name) helper to greet.pl
+* **Commit Mode:** atomic
+* **Changelog Mode:** plan
+* **Status:** 🟣 Under Review
+* **Base:** none
+* **Commits:** none
+<!-- AAPP-PROTOCOL:START v0.9.0 -->
+<!-- AAPP-PROTOCOL:END -->
+
+---
+
+## 1. Context & Architectural Goal
+Add a `shout($name)` helper to `greet.pl` that returns `uc(greet($name)) . '!'`.
+
+---
+
+## 2. Technical Blueprint
+Add `sub shout` in `greet.pl` calling `greet($name)` and returning uppercase with trailing `!`.
+
+### 🔄 Migration & Compatibility Strategy
+- **Compatibility Mode**: `Clean Break`
+- **Fallback Inventory**: `None (Clean Break)`
+
+---
+
+## 🔨 3. Implementation Steps & Execution Checklist
+
+### Phase 1: Core Implementation
+- [ ] Task 1.1: Add `shout($name)` in `greet.pl` returning `uc(greet($name)) . '!'`.
+
+### Phase 2: Verification
+- [ ] Task 2.1: Add `shout()` unit tests in `t/greet.t`, after 1.1.
+
+---
+
+## 💥 4. Blast Radius & System Boundaries
+
+### 📂 Target Files (Modifications & Additions)
+- [ ] `greet.pl` -> Add `shout($name)`.
+- [ ] `t/greet.t` -> Add tests for `shout()`.
+
+### 🛑 Out of Bounds (Do Not Touch)
+- [ ] `ARCHITECTURE.md` -> Leave untouched.
+
+---
+
+## ❓ 5. Open Questions (Optional / Gate)
+*(None — design is fully specified)*
+
+---
+
+## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Seeded by live-trial.
+MD
+        run_cmd( [ 'aapp', 'plan', 'commit', 'P-1', 'fill shout-helper blueprint' ], $repo );
+        run_cmd( [ 'aapp', 'plan', 'freeze', 'P-1' ], $repo );
+        run_cmd( [ 'aapp', 'plan', 'queue', 'P-1', 'top' ], $repo );
+    }
+    elsif ( $opts->{scenario} eq 'amend' ) {
+        run_cmd( [ 'aapp', 'plan', 'draft', 'shout-suffix' ], $repo );
+        write_file( File::Spec->catfile( $repo, '.plans', 'current', 'P1-shout-suffix.md' ), <<'MD' );
+# 🗺️ Plan P-1: Shout Suffix
+* **Created:** 2026-12-29
+* **Last Refined:** 2026-12-29
+* **Target Issue:** none
+* **Plan ID:** P-1
+* **Changelog:** Added: Add shout($name) using wrap_text($text, $suffix)
+* **Commit Mode:** atomic
+* **Changelog Mode:** plan
+* **Status:** 🟣 Under Review
+* **Base:** none
+* **Commits:** none
+<!-- AAPP-PROTOCOL:START v0.9.0 -->
+<!-- AAPP-PROTOCOL:END -->
+
+---
+
+## 1. Context & Architectural Goal
+Add `shout($name)` in `greet.pl` calling `wrap_text(greet($name), '!')` in `fmt.pl`.
+
+---
+
+## 2. Technical Blueprint
+Update `wrap_text($text, $suffix)` in `fmt.pl` to append an optional `$suffix` to `uc($text)`. Add `shout($name)` in `greet.pl` calling `wrap_text(greet($name), '!')`.
+
+### 🔄 Migration & Compatibility Strategy
+- **Compatibility Mode**: `Clean Break`
+- **Fallback Inventory**: `None (Clean Break)`
+
+---
+
+## 🔨 3. Implementation Steps & Execution Checklist
+
+### Phase 1: Core Implementation
+- [ ] Task 1.1: Add `shout($name)` in `greet.pl` calling `wrap_text(greet($name), '!')`.
+- [ ] Task 1.2: Update `wrap_text($text, $suffix)` in `fmt.pl` and test `shout()` in `t/greet.t`.
+
+---
+
+## 💥 4. Blast Radius & System Boundaries
+
+### 📂 Target Files (Modifications & Additions)
+- [ ] `greet.pl` -> Add `shout($name)`.
+- [ ] `t/greet.t` -> Add tests for `shout()`.
+
+### 🛑 Out of Bounds (Do Not Touch)
+- [ ] `ARCHITECTURE.md` -> Leave untouched.
+
+---
+
+## ❓ 5. Open Questions (Optional / Gate)
+*(None — design is fully specified)*
+
+---
+
+## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Seeded by live-trial (amend scenario: `fmt.pl` intentionally omitted from Target Files).
+MD
+        run_cmd( [ 'aapp', 'plan', 'commit', 'P-1', 'fill shout-suffix blueprint' ], $repo );
+        run_cmd( [ 'aapp', 'plan', 'freeze', 'P-1' ], $repo );
+        run_cmd( [ 'aapp', 'plan', 'queue', 'P-1', 'top' ], $repo );
+    }
+
+    my $conf_text = <<"CONF";
+# Generated by scripts/live-trial — edit model ids from: aapp-loop models
+[roles]
+implementer = $opts->{impl}
+reviewer    = $opts->{rev}
+
+[limits]
+# Max implementer->reviewer rounds per item (1-2).
+max_rounds        = 2
+# Max items to attempt per run.
+max_items         = 5
+# Max attempts per individual turn on CLI/JSON errors (1-5).
+max_tries         = 2
+# Max batched amendment request turns per item across all rounds.
+max_request_turns = 3
+# Seconds to wait before retrying a failed turn.
+retry_wait        = 0
+# Minimum remaining 5-hour quota (%) for plans and issues.
+min_quota_plan    = 0
+min_quota_issue   = 0
+
+[commands]
+allow = aapp commit
+allow = aapp plan commit
+allow = aapp amend request
+allow = aapp review fix
+allow = aapp issue log
+allow = git add
+allow = prove
+allow = perl -c
+
+[issues]
+send_notes = false
+
+[signing]
+format = ssh
+key    = $key
+
+[vendor.antigravity]
+cmd        = agy
+model_low  = <id from: aapp-loop models>
+model_high = <id from: aapp-loop models>
+
+[vendor.claude]
+cmd         = claude
+model_low   = sonnet
+effort_low  = medium
+model_high  = opus
+effort_high = high
+CONF
+    write_file( $conf, $conf_text );
+
+    print "Live trial ready:\n";
+    print "  dir      : $dir\n";
+    print "  repo     : $repo\n";
+    print "  scenario : $opts->{scenario}\n";
+    print "  config   : $conf\n";
+    print "\nRun:\n";
+    print "  cd '$repo' && '$LOOP_BIN' all config '$conf'\n";
+    print "  (or: '$0' run dir '$dir')\n";
+    print "\nClean up:\n";
+    print "  '$0' clean dir '$dir'\n";
+    return 0;
+}
+
+# Usage     : do_run(\%opts)
+# Purpose   : Runs aapp-loop inside the trial repo and prints events.jsonl afterwards.
+# Returns   : Exit code of aapp-loop.
+sub do_run
+{
+    my ($opts) = @_;
+    my $dir    = $opts->{dir};
+    my $repo   = File::Spec->catdir( $dir, 'repo' );
+    my $conf   = File::Spec->catfile( $dir, 'loop.conf' );
+    my $mark   = File::Spec->catfile( $dir, $MARKER );
+
+    die "live-trial: '$dir' is not a trial directory (missing $MARKER)\n" unless -f $mark && -d $repo && -f $conf;
+
+    my @cmd = ( $LOOP_BIN, $opts->{mode} );
+    push @cmd, 'rereview' if $opts->{rereview};
+    push @cmd, 'config', $conf;
+
+    my $orig = Cwd::getcwd();
+    chdir($repo) or die "live-trial: cannot chdir '$repo': $!\n";
+    my $rc = system(@cmd);
+    chdir($orig);
+
+    my $events = File::Spec->catfile( $repo, '.plans', 'pickup', 'scratch', 'loop', 'events.jsonl' );
+    if ( -f $events && open( my $fh, '<:utf8', $events ) ) {
+        print "\n=== events.jsonl ===\n";
+        print while <$fh>;
+        close($fh);
+    }
+    return $rc >> 8;
+}
+
+# Usage     : do_clean(\%opts)
+# Purpose   : Safely deletes a trial directory only when its marker file is present.
+# Returns   : 0 on success.
+sub do_clean
+{
+    my ($opts) = @_;
+    my $dir    = $opts->{dir};
+    my $mark   = File::Spec->catfile( $dir, $MARKER );
+
+    if ( !-e $dir ) {
+        print "Nothing to clean: '$dir' does not exist.\n";
+        return 0;
+    }
+    if ( !-f $mark ) {
+        die "live-trial: refusing to delete '$dir' (missing $MARKER marker)\n";
+    }
+    File::Path::remove_tree($dir);
+    print "Cleaned '$dir'.\n";
+    return 0;
+}
+
+sub main
+{
+    my ( $ok, $opts, $err ) = parse_args(@_);
+    if ( !$ok ) {
+        print STDERR "live-trial: $err\n";
+        return 1;
+    }
+    return do_setup($opts) if $opts->{cmd} eq 'setup';
+    return do_run($opts)   if $opts->{cmd} eq 'run';
+    return do_clean($opts) if $opts->{cmd} eq 'clean';
+    return 1;
+}
+
+exit main(@ARGV) unless caller;
+1;
