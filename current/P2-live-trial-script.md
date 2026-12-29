@@ -4,12 +4,12 @@
 * **Target Issue:** none
 * **Plan ID:** P-2
 * **Changelog:** Added: Add reusable live-trial setup and cleanup helper script
-* **Commit Mode:** atomic
+* **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
 * **Base:** `247d9bf` (develop)
 * **Worktree:** .workspace/P2 (plan/P2-live-trial-script)
-* **Commits:** none
+* **Commits:** `b88b5a3`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
@@ -94,6 +94,7 @@ This plan adds a small, standalone helper script (`scripts/live-trial.pl` or `sc
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Commit Mode switched to microcommits (config) for b88b5a3.
 * **2026-12-29:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-29:** Drafted as a follow-up plan after P-1 landed.
 * **2026-12-29:** Resolved Questions 1–3: Perl 5.26+ (`scripts/live-trial.pl`), default `both` scenario with `amend` option, and added `run` subcommand printing `events.jsonl`.
