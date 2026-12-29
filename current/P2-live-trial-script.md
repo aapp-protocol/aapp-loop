@@ -6,7 +6,7 @@
 * **Changelog:** Added: Add reusable live-trial setup and cleanup helper script
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `247d9bf` (develop)
 * **Worktree:** .workspace/P2 (plan/P2-live-trial-script)
 * **Commits:** `c863ab1`
@@ -65,7 +65,7 @@ This plan adds a small, standalone helper script (`scripts/live-trial.pl` or `sc
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Script Implementation
-- [ ] Task 1.1: Create `scripts/live-trial.pl` (Perl 5.26+, core modules only) with `setup` (throwaway SSH key, `aapp init`, fixture files, `plan|issue|both|amend` scenario seeding, generated `loop.conf`), `run` (executes `aapp-loop` and prints `events.jsonl`), and marker-guarded `clean`.
+- [x] Task 1.1: Create `scripts/live-trial.pl` (Perl 5.26+, core modules only) with `setup` (throwaway SSH key, `aapp init`, fixture files, `plan|issue|both|amend` scenario seeding, generated `loop.conf`), `run` (executes `aapp-loop` and prints `events.jsonl`), and marker-guarded `clean`.
 
 ### Phase 2: Verification & Documentation
 - [x] Task 2.1: Add `t/live_trial.t` verifying `setup` output, SSH key permissions, valid `loop.conf`, marker-guarded `clean`, and refusing non-trial directories.
