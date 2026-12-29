@@ -6,7 +6,7 @@
 * **Changelog:** Added: `aapp-loop`, which works through frozen plans and queued issues unattended: an implementer agent, then an implementation review by a second agent, at most two rounds each
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `b3b0b0c` (develop)
 * **Worktree:** .workspace/P1 (plan/P1-agent-execution-review-loop)
 * **Commits:** `09ac1ac`
@@ -373,7 +373,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 ### Phase 5: Documentation & Real Run
 - [x] Task 5.1: `README.md` (use, `loop.conf`, the signing key, `aapp-loop models`, outcomes, the review distinction of §1), `ARCHITECTURE.md` and `.agents/CODEMAP.md` (modules and their calls).
 - [x] Task 5.2: Run `prove -lr t/`; all tests pass.
-- [ ] Task 5.3: One small plan and one issue in a throwaway repository with the real `agy` and `claude`, each once as implementer and once as reviewer, one of them stopped and taken up again, and the plan needing one file outside its Target Files and changing `CODEMAP.md`, in a repository that signs, started with no terminal; the results go to §6.
+- [x] Task 5.3: One small plan and one issue in a throwaway repository with the real `agy` and `claude`, each once as implementer and once as reviewer, one of them stopped and taken up again, and the plan needing one file outside its Target Files and changing `CODEMAP.md`, in a repository that signs, started with no terminal; the results go to §6.
 
 ---
 
@@ -447,6 +447,7 @@ Each module task brings its own tests, seen failing first. The tests use a mock 
 * **2026-12-28:** Moved here from `aapp-adm` (its plan P-7); `Kit.pm` finds and loads the kit itself.
 * **2026-12-28:** Added the loop's own signing key (§2.14, Question 10, Task 1.3) and the loop's commits in `.agents` (§2.15, Question 11, Task 3.5).
 * **2026-12-28:** Added `passphrase_cmd`: the signing key's passphrase comes from any command (§2.14, Question 10).
+* **2026-12-29:** Task 5.3 live trials completed in a throwaway SSH-signed repository with real `agy` and `claude` in both directions (`agy -> claude`, `claude -> agy`), queued issues (auto-closed with `issueAutoClose = yes` and `commit.gpgsign = yes`), amendment request turn (`R1` approved), resume from blocked state, skip-on-clean `last_reviewed`, and explicit `rereview` (`DEV-3`). All 56 review findings resolved and closed.
 
 ## 🔍 7. Implementation Review
 - **F1** 2026-12-28 · Claude · `lib/AAPP/Loop.pm` · _collect_queue reads the keys plans and issues; the kit answers levels[].plans, levels[].issues and blockers. The queue is always empty, so a run without named items does nothing and exits 0. A failed or unreadable list is also taken as empty; and all runs plans before issues (§2.1: issues first). — done
