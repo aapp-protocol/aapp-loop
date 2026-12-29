@@ -23,17 +23,23 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 
 ## 2. Technical Blueprint
 - **Single self-contained script:** `scripts/install` (core Perl 5.26+ or POSIX sh — see Question 1), mode `0755`.
+- **Synced with `agent-planning-kit` P-263 system install layout:**
+  - Respects `AAPP_SYSTEM_PREFIX` (default `/usr/local`) so tests can run against a throwaway prefix.
+  - Installs into `<system_prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`, owned by `<loop_user>`, world-readable, owner-writable only — never writable by `<agent_user>`) with a symlink at `<system_prefix>/bin/aapp-loop` (default `/usr/local/bin/aapp-loop`), matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp`.
+  - Checks that `aapp` is installed before proceeding (system kit at `<system_prefix>/share/aapp-kit` preferred; behavior when `aapp` is a home install or `develop` checkout decided in Question 4).
+  - Atomic replace matching P-263: stage into a sibling directory, verify no symlinks and strip setuid/setgid/foreign write bits, rename old aside, rename new in, roll back on failure.
 - **Subcommands (bare tokens):**
   - `install [prefix <dir>] [sysconf <dir>] [logroot <dir>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [dry-run]`
   - `dry-run` prints every action it would take without requiring root or modifying the host.
 - **Idempotent steps performed by `install`:**
   1. Require UID 0 (unless `dry-run` is passed).
-  2. Create system group (`agent_group`, default `aapp-loop`) and system users (`loop_user`, default `aapp-loop`; `agent_user`, default `aapp-agent`) with minimal home dirs if missing (never overwriting existing accounts).
-  3. Install `aapp-loop` (`0755`), `lib/`, `libexec/` (`0755` executables), and `templates/` under `<prefix>` (default `/usr/local/lib/aapp-loop`), symlinking or placing launcher at `<bin_dir>/aapp-loop` (default `/usr/local/bin/aapp-loop`).
-  4. Install starter `templates/loop/loop.conf.example` to `<sysconf>/loop.conf` (root-owned, `0644`) **only if absent** (never overwrites an existing operator config).
-  5. Create `<sysconf>/loop/` (`0755`, root-owned) for per-repo configs.
-  6. Write `/etc/sudoers.d/aapp-loop` (`0440`, root-owned) with `Defaults:<loop_user> !use_pty` and narrow rules allowing `/usr/bin/env` and `/bin/kill` as `<agent_user>`; validate with `visudo -cf` before finalizing (failing closed if invalid).
-  7. Create `<logroot>` (default `/var/log/aapp-loop`, owned by `<loop_user>:<agent_group>`, mode `0750`).
+  2. Check that `aapp` is installed (and handle `develop`/home install per Question 4).
+  3. Create system group (`agent_group`, default `aapp-loop`) and system users (`loop_user`, default `aapp-loop`; `agent_user`, default `aapp-agent`) with minimal home dirs if missing (never overwriting existing accounts).
+  4. Stage and atomically install `aapp-loop` (`0755`), `lib/`, `libexec/` (`0755` executables), and `templates/` under `<prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`), symlinking `<prefix>/bin/aapp-loop` → `<prefix>/share/aapp-loop/aapp-loop`.
+  5. Install starter `templates/loop/loop.conf.example` to `<sysconf>/loop.conf` (root-owned, `0644`) **only if absent** (never overwrites an existing operator config).
+  6. Create `<sysconf>/loop/` (`0755`, root-owned) for per-repo configs.
+  7. Write `/etc/sudoers.d/aapp-loop` (`0440`, root-owned) with `Defaults:<loop_user> !use_pty` and narrow rules allowing `/usr/bin/env` and `/bin/kill` as `<agent_user>`; validate with `visudo -cf` before finalizing (failing closed if invalid).
+  8. Create `<logroot>` (default `/var/log/aapp-loop`, owned by `<loop_user>:<agent_group>`, mode `0750`).
 - **Tests:** `t/installer.t` runs `scripts/install dry-run` (no root required) and verifies the exact plan of users, permissions, sudoers rule (`!use_pty`, `/usr/bin/env`, `/bin/kill`, no `sudo -E`), and that existing `loop.conf` is never clobbered.
 - **Docs:** Add an **Installation** section to `README.md` showing `sudo scripts/install dry-run` and `sudo scripts/install`.
 
@@ -71,10 +77,12 @@ This plan adds a single, idempotent, zero-dependency installer (`scripts/install
 
 ## ❓ 5. Open Questions (Optional / Gate)
 * [ ] **Question 1:** Write `scripts/install` in **Perl 5.26+** (matching `aapp-loop` and `scripts/live-trial`) or **POSIX `sh`**?
-* [ ] **Question 2:** Default install prefix **`/usr/local/lib/aapp-loop`** with launcher at **`/usr/local/bin/aapp-loop`** — sound right?
+* [ ] **Question 2:** Default install prefix **`/usr/local/share/aapp-loop`** with symlink at **`/usr/local/bin/aapp-loop`** (matching P-263's `/usr/local/share/aapp-kit` + `/usr/local/bin/aapp` and honoring `AAPP_SYSTEM_PREFIX`) — sound right?
 * [ ] **Question 3:** Should `scripts/install` also include an `uninstall` subcommand (removing installed files and sudoers, leaving users, configs, and logs intact for safety), or stay `install` + `dry-run` only?
+* [ ] **Question 4:** If `aapp` is installed only via `aapp develop` (or a home install) rather than the P-263 system kit (`/usr/local/share/aapp-kit`), should `scripts/install` **refuse** (so `aapp-agent` never runs a mutable checkout), **warn and continue**, or require an explicit override token (e.g. `allow-dev-kit`)?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
 * **2026-12-29:** Drafted from `pickup.md` ("Installer and packaging script") after P-4 landed.
+* **2026-12-29:** Aligned with `agent-planning-kit` P-263 system install layout (`/usr/local/share/aapp-loop`, `/usr/local/bin/aapp-loop` symlink, `AAPP_SYSTEM_PREFIX`, atomic rename-in, `aapp` installed check) and added Question 4 regarding `aapp develop` / home installs.
