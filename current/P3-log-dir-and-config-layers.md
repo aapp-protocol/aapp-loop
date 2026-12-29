@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Move runtime logs outside the repo and support 3-tier loop.conf lookup
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `b8e024c` (develop)
 * **Worktree:** .workspace/P3 (plan/P3-log-dir-and-config-layers)
 * **Commits:** `eee46dd`
@@ -151,11 +151,11 @@ After P-1 and P-2 landed, two operational gaps remain:
 - **F1** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/Kit.pm` · repo_id() uses 12 hex chars (line 129) and strips dots from basename (line 125), deviating from §2 A (<sanitized-basename>-<first-8-hex-of-sha256> keeping [A-Za-z0-9._-]) without a logged deviation; align Kit.pm, README.md, and t/loop_config.t — done
 - **F2** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/State.pm` · state_path() writes state/item-<id>.json (line 110) instead of state/<item-id>.json as specified in §2 B, Task 2.1, and §5 Q4; align State.pm, t/loop.t, and ARCHITECTURE.md — done
 - **F3** 2026-12-29 · Lorand Veres · `t/loop_config.t` · 3-tier merge (central -> per-repo -> cli), partial overrides, cross-layer commands.allow replacement, cross-layer allow_extra appending, per-layer forbidden-allow rejection, and multi-file origin tracking are untested (lines 241-252 only load one file); test multi-layer merging directly without weakening production root-ownership checks — done
-- **F4** 2026-12-29 · Lorand Veres · `README.md` · Logs & Tracing (lines 146, 150), events.jsonl sample log_path (lines 198, 200), and Troubleshooting (line 217) still document .plans/pickup/scratch/loop/ and item-<id>.json instead of <log-root>/<repo-id>/ and state/<item-id>.json — planned
+- **F4** 2026-12-29 · Lorand Veres · `README.md` · Logs & Tracing (lines 146, 150), events.jsonl sample log_path (lines 198, 200), and Troubleshooting (line 217) still document .plans/pickup/scratch/loop/ and item-<id>.json instead of <log-root>/<repo-id>/ and state/<item-id>.json — done
 
 ## 🧩 8. Review Fixes
 - [x] F1: repo_id() now keeps [A-Za-z0-9._-] and uses the first 8 hex chars of SHA-256; aligned README.md and t/loop_config.t (including My.Repo test).
 - [x] F2: state_path() now writes state/<item-id>.json; aligned State.pm, t/loop.t, ARCHITECTURE.md, and README.md.
 - [x] F3: Split _load_layers() from load() without weakening production root-ownership checks; added direct 3-tier merge, partial override, allow replacement, allow_extra append, per-layer forbidden-allow rejection, and multi-file origin tests in t/loop_config.t.
-- [ ] F4: Updated README.md Logs & Tracing, events.jsonl sample log_path, and Troubleshooting to <log-root>/<repo-id>/ and state/<item-id>.json.
+- [x] F4: Updated README.md Logs & Tracing, events.jsonl sample log_path, and Troubleshooting to <log-root>/<repo-id>/ and state/<item-id>.json.
 
