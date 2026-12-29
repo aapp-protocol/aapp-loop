@@ -10,3 +10,4 @@ Append-only master ledger of verified, shipped, and archived architecture bluepr
 | Date Completed | Plan ID | Plan File | Target Issue | Verification Commit | Impact Summary (Repo-Relative) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-29 | `P-1` | [`P1-agent-execution-review-loop.md`](P1-agent-execution-review-loop.md) | none | `247d9bf` | Agent Execution And Review Loop |
+| 2026-12-29 | `P-2` | [`P2-live-trial-script.md`](P2-live-trial-script.md) | none | `b8e024c` | Live Trial Script |
