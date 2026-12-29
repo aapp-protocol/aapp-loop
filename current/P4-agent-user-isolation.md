@@ -4,12 +4,12 @@
 * **Target Issue:** none
 * **Plan ID:** P-4
 * **Changelog:** Added: Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper
-* **Commit Mode:** atomic
+* **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
 * **Base:** `ff5122a` (develop)
 * **Worktree:** .workspace/P4 (plan/P4-agent-user-isolation)
-* **Commits:** none
+* **Commits:** `9c43c44`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
@@ -135,6 +135,7 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-29:** Commit Mode switched to microcommits (config) for 9c43c44.
 * **2026-12-29:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-29:** Digested from `pickup.md` ("Dedicated OS user and agent isolation") using pure Unix two-user split and a narrow local `IO::Socket::UNIX` signing helper.
 * **2026-12-29:** Resolved Question 3: `SignProxy` is exposed only to implementer turns; reviewer and request turns run with no signing socket, while `aapp-loop` signs `.plans` commits (`review flag`, `amend approve|refuse`) directly.
