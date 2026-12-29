@@ -85,7 +85,7 @@ This plan adds a small, standalone helper script (`scripts/live-trial.pl` or `sc
 - [ ] `aapp-loop` -> No changes to the main CLI executable.
 
 ### Amendments
-- **R1** 2026-12-29 · P-2 · `scripts/live-trial` · Rename scripts/live-trial.pl to scripts/live-trial — approved (Lorand Veres)
+- **R1** 2026-12-29 · P-2 · `scripts/live-trial` · Rename scripts/live-trial.pl to scripts/live-trial — committed
 
 ---
 
