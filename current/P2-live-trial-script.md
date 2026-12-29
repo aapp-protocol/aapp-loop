@@ -1,10 +1,10 @@
 # 🗺️ Plan P-2: Live Trial Script
 * **Created:** 2026-12-29
 * **Last Refined:** 2026-12-29
-* **Target Issue:** #[Issue ID] *(`aapp draft <slug> issue <num>` writes the issue ID here and links this plan in the issue's `Target Plan / Fix` cell — the issue stays open until the fix ships)*
+* **Target Issue:** none
 * **Plan ID:** P-2
-* **Changelog:** Changed: Live Trial Script
-* **Commit Mode:** microcommits
+* **Changelog:** Added: Add reusable live-trial setup and cleanup helper script
+* **Commit Mode:** atomic
 * **Changelog Mode:** plan
 * **Status:** 🟣 Under Review
 * **Base:** none
@@ -15,68 +15,66 @@
 ---
 
 ## 1. Context & Architectural Goal
-*Provide a concise summary of WHAT is being built, WHY it is being designed this way, and key technical constraints.*
+P-1 (`Agent Execution And Review Loop`) was verified using a manually created throwaway signed repository, SSH key, and `loop.conf`. Whenever `aapp-loop`, the kit APIs, or vendor CLIs change in the future, re-creating that sandbox by hand is slow and error-prone.
+
+This plan adds a small, standalone helper script (`scripts/live-trial.pl` or `scripts/live-trial.sh` — see Question 1) that creates, resets, optionally runs, and cleans up a self-contained throwaway AAPP repository with:
+- A throwaway SSH signing key (`chmod 600`, outside the repo) with `commit.gpgsign = yes`.
+- `aapp init`, `aapp.testCommand`, `aapp.planWorktrees = on`, `aapp.governance = autonomous`, `aapp.issueAutoClose = yes`, `aapp.aiAttribution = lax`.
+- One small fixture codebase (`greet.pl`, `t/greet.t`, `CHANGELOG.md`).
+- Configurable scenario seed (plan only, issue only, both, or amendment-request scenario where an extra file is intentionally omitted from Target Files).
+- A generated `loop.conf` using placeholders / current user-supplied models (no hardcoded model IDs).
+- A `clean` subcommand to remove the throwaway directory safely after testing.
 
 ---
 
 ## 2. Technical Blueprint
-*Detailed technical architecture, interfaces, data models, or algorithms written for both human and agent understanding.*
+- **Single self-contained script** under `scripts/` using only core Perl 5.26+ (or POSIX `sh`), with zero external dependencies.
+- **Subcommands (bare tokens):**
+  - `setup [dir <path>] [scenario plan|issue|both|amend] [impl <vendor>:<model>] [rev <vendor>:<model>]` — creates/resets the throwaway signed repo, seeds the chosen scenario, writes `loop.conf` with comments, and prints the exact `aapp-loop` command to run.
+  - `clean [dir <path>]` — removes the throwaway directory (refusing to delete unless it contains the script's marker file, e.g. `.aapp-loop-trial`).
+- **Safety invariants:**
+  - Never touches the caller's real repository or `~/.ssh`.
+  - Refuses `clean` on any directory missing the marker file.
+  - Never hardcodes vendor model IDs; requires explicit values or prints a placeholder reminding the user to run `aapp-loop models`.
+- **Tests:** A unit test in `t/live_trial.t` covering `setup` (in a `tempdir`, verifying repo init, signing key permissions, config syntax via `AAPP::Loop::Config::load`, and seeded scenario files) and `clean` (verifying marker refusal and safe removal), without invoking real agent CLIs.
+- **Docs:** Brief mention in `README.md` showing how to run a live trial and clean it up afterwards.
 
 ### 🔄 Migration & Compatibility Strategy
-- **Compatibility Mode**: `Clean Break` (Default) | `Backwards Compatible`
+- **Compatibility Mode**: `Clean Break`
 - **Fallback Inventory**: `None (Clean Break)`
-  *If Backwards Compatible, list every legacy alias, schema shim, or fallback retained, along with its explicit deprecation/retirement date. Unlisted fallbacks are forbidden.*
 
 ---
 
 ## 🔨 3. Implementation Steps & Execution Checklist
-*Phased progression checklist. Mark tasks completed (`[x]`) as you progress so any interrupted or resumed session knows exactly where to pick up. A task given up is closed by a deviation (`aapp amend deviation <id> task <n.m> "<reason>"`, written `[-]`); `aapp done` refuses open tasks.*
 
-### Phase 1: Foundation & Setup
-- [ ] Task 1.1: ...
-- [ ] Task 1.2: ...
+### Phase 1: Script Implementation
+- [ ] Task 1.1: Create the live-trial helper script under `scripts/` with `setup` (throwaway SSH key, `aapp init`, fixture files, scenario seeding, generated `loop.conf`) and marker-guarded `clean`.
 
-### Phase 2: Core Implementation
-- [ ] Task 2.1: ...
-- [ ] Task 2.2: ...
-
-### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Run automated test suites and verify edge cases.
-- [ ] Task 3.2: Update user-facing documentation per `.agents/PROJECT.MD` (`MANUAL.md`, `README.md`, or `docs/`) if CLI verbs, configuration, or workflows were introduced or changed.
-- [ ] Task 3.3: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md` if new modules, commands, or interface contracts were introduced.
-- [ ] Task 3.4: Verify `CHANGELOG.md` updates and run syntax/build checks.
-- [ ] Task 3.5: Log every finding outside the Target Files as an issue (`aapp issue log`); none stays in chat only.
-
-*A group's last member adds `### Clean-up`: one task per leftover a member logged, naming its deviation (`P-<n>` DEV-<k>).*
+### Phase 2: Verification & Documentation
+- [ ] Task 2.1: Add `t/live_trial.t` verifying `setup` output, SSH key permissions, valid `loop.conf`, marker-guarded `clean`, and refusing non-trial directories.
+- [ ] Task 2.2: Document the live-trial helper usage in `README.md` and run `prove -lr t/`.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
-*Defines exactly what files may be modified or created. Serves as a strict boundary wall for execution.*
 
 ### 📂 Target Files (Modifications & Additions)
-> **Rule for Execution Agent:** You are strictly forbidden from modifying any files outside of this explicit list without prior human approval.
->
-> **Authoring rule:** the **first** `backticked path` on a line is the target. Everything after it is prose — the pre-commit hook ignores it, so naming another file in a description does *not* grant access to it. To add a second file, give it its own line. (`NEW FILE` and similar markers are skipped, so the path after them is used.)
-- [ ] `src/path/to/file.ext` -> Description of specific modification.
-- [ ] `NEW FILE` -> `src/path/to/new_file.ext` -> Purpose of the new component.
+- [ ] `NEW FILE` -> `scripts/live-trial.pl` -> Standalone helper script for setting up and cleaning a throwaway signed live-trial repository.
+- [ ] `NEW FILE` -> `t/live_trial.t` -> Unit tests for setup, generated config validity, and marker-guarded cleanup.
+- [ ] `README.md` -> Short section documenting the live-trial helper commands.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `src/core/critical_module.ext` -> Core module is frozen; do not refactor.
-- [ ] `src/auth/` -> Authentication flow must remain completely isolated.
+- [ ] `lib/AAPP/` -> No changes to `aapp-loop` runtime modules.
+- [ ] `aapp-loop` -> No changes to the main CLI executable.
 
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-*Use this section ONLY for genuine, unresolved decisions requiring human input. Write `*(None — design is fully specified)*` only when a plan has no open questions at draft time.*
-*Do NOT invent already-decided questions or answer questions yourself.*
-*Once the developer answers a question, do NOT delete it — check it off and record the decision taken (`* [x] **Question N:** ... — **Decision:** <decision taken>`) so the decision trail stays in the plan.*
-* [ ] **Question 1:** [Describe genuine ambiguity or fork in the road requiring human decision]
+* [ ] **Question 1:** Keep the helper in **Perl 5.26+ (`scripts/live-trial.pl`)** to match the rest of the repository and reuse `AAPP::Loop::Config` / core `File::Temp`, or prefer a POSIX shell script (`scripts/live-trial.sh`)?
+* [ ] **Question 2:** Should `setup` default to creating a **both** scenario (1 queued issue + 1 frozen queued plan), and include `amend` as an optional scenario for testing `aapp amend request`?
+* [ ] **Question 3:** Should the helper live **only** as a `setup` + `clean` tool (printing the `aapp-loop` command for you to run), or also offer a `run` subcommand that executes `aapp-loop` and prints `events.jsonl`?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
-*Tracks how the plan evolved across sessions.*
-* **2026-12-29:** Plan initialized from `pickup.md`.
-* **2026-12-29:** Refined blast radius and locked module boundaries.
-
+* **2026-12-29:** Drafted as a follow-up plan after P-1 landed.
