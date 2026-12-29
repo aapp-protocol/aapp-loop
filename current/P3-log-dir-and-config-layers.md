@@ -9,7 +9,7 @@
 * **Status:** ⚡ In Development
 * **Base:** `b8e024c` (develop)
 * **Worktree:** .workspace/P3 (plan/P3-log-dir-and-config-layers)
-* **Commits:** `5217bc6`
+* **Commits:** `eee46dd`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
