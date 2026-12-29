@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Move runtime logs outside the repo and support 3-tier loop.conf lookup
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** 🏁 Implemented
+* **Status:** ⚡ In Development
 * **Base:** `b8e024c` (develop)
 * **Worktree:** .workspace/P3 (plan/P3-log-dir-and-config-layers)
 * **Commits:** `5217bc6`
@@ -146,3 +146,7 @@ After P-1 and P-2 landed, two operational gaps remain:
 * **2026-12-29:** Resolved Questions 2 & 4: key-by-key merge (`central` → `per-repo` → `cli`, `[commands].allow` replaced when set by a higher layer), and all loop runtime files (`events.jsonl`, `turns/*.log`, `state/<item-id>.json`) live under `<log-root>/<repo-id>/`.
 * **2026-12-29:** Carried design-review decisions into blueprint: single-owner `AAPP::Loop::Kit::repo_id`, uniform `[logs].dir/<repo-id>/` resolution, deferred log rotation, `cmd_models` external output, 3-tier missing/partial-layer merge rules, `scripts/live-trial` `[logs].dir` setup, `t/lib/AAPP/Loop/TestEnv.pm` host-boundary isolation, and `.agents/CODEMAP.md` / `t/live_trial.t` targets.
 * **2026-12-29:** Added `[commands]` `allow_extra =` append semantics, `templates/loop/loop.conf.example` starter template for `aapp-loop models`, and `README.md` sync test in `t/loop_config.t`.
+
+## 🔍 7. Implementation Review
+- **F1** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/Kit.pm` · repo_id() uses 12 hex chars (line 129) and strips dots from basename (line 125), deviating from §2 A (<sanitized-basename>-<first-8-hex-of-sha256> keeping [A-Za-z0-9._-]) without a logged deviation; align Kit.pm, README.md, and t/loop_config.t — open
+
