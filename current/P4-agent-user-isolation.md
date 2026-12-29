@@ -6,7 +6,7 @@
 * **Changelog:** Added: Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `ff5122a` (develop)
 * **Worktree:** .workspace/P4 (plan/P4-agent-user-isolation)
 * **Commits:** `6e007db`
@@ -88,16 +88,16 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Config & Sign Proxy
-- [ ] Task 1.1: Add `[isolation]` config keys (`agent_user`, `agent_group`, `max_signs_per_turn`), fail-closed validation (require `agent_user`, reject `root`/UID 0), and `propose()` preservation in `lib/AAPP/Loop/Config.pm`; add commented `[isolation]` section to `templates/loop/loop.conf.example`.
-- [ ] Task 1.2: Add `lib/AAPP/Loop/SignProxy.pm` (forked core `IO::Socket::UNIX` listener child with `64 KiB` payload cap, `max_signs_per_turn` cap, SSH/OpenPGP delegation via loop `$sign_env`, and clean stop/unlink) and `libexec/sign-client` (mode `0755`, supporting both `ssh-keygen -Y sign` `<file>.sig` and `gpg --status-fd=<n>` + `SIG_CREATED`).
+- [x] Task 1.1: Add `[isolation]` config keys (`agent_user`, `agent_group`, `max_signs_per_turn`), fail-closed validation (require `agent_user`, reject `root`/UID 0), and `propose()` preservation in `lib/AAPP/Loop/Config.pm`; add commented `[isolation]` section to `templates/loop/loop.conf.example`.
+- [x] Task 1.2: Add `lib/AAPP/Loop/SignProxy.pm` (forked core `IO::Socket::UNIX` listener child with `64 KiB` payload cap, `max_signs_per_turn` cap, SSH/OpenPGP delegation via loop `$sign_env`, and clean stop/unlink) and `libexec/sign-client` (mode `0755`, supporting both `ssh-keygen -Y sign` `<file>.sig` and `gpg --status-fd=<n>` + `SIG_CREATED`).
 
 ### Phase 2: Turn Isolation & Wiring
-- [ ] Task 2.1: Update `lib/AAPP/Loop/Signing.pm` to build proxy `GIT_CONFIG_COUNT` env for isolated implementer turns (non-secret `user.signingkey`, `gpg.ssh.program`/`gpg.program`, `safe.directory`, stripping key/passphrase/SSH_AUTH_SOCK vars) and non-signing `safe.directory` env for reviewer/request turns.
-- [ ] Task 2.2: Update `lib/AAPP/Loop/Runner.pm` (`sudo -n -H -u <agent_user> -- /usr/bin/env ...` with explicit env allowlist and `sudo` `kill` fallback in `stop()`) and `lib/AAPP/Loop.pm` (`getpwnam`/`getgrnam` preflight check, `SignProxy` lifecycle around implementer turns only, `_run_request_turn()` env split, preflight/quota/`models` as `agent_user`, group-readable `antigravity` settings file, and `$SIG{TERM}` cleanup).
+- [x] Task 2.1: Update `lib/AAPP/Loop/Signing.pm` to build proxy `GIT_CONFIG_COUNT` env for isolated implementer turns (non-secret `user.signingkey`, `gpg.ssh.program`/`gpg.program`, `safe.directory`, stripping key/passphrase/SSH_AUTH_SOCK vars) and non-signing `safe.directory` env for reviewer/request turns.
+- [x] Task 2.2: Update `lib/AAPP/Loop/Runner.pm` (`sudo -n -H -u <agent_user> -- /usr/bin/env ...` with explicit env allowlist and `sudo` `kill` fallback in `stop()`) and `lib/AAPP/Loop.pm` (`getpwnam`/`getgrnam` preflight check, `SignProxy` lifecycle around implementer turns only, `_run_request_turn()` env split, preflight/quota/`models` as `agent_user`, group-readable `antigravity` settings file, and `$SIG{TERM}` cleanup).
 
 ### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Add `t/loop_sign_proxy.t` and update `t/loop_config.t`, `t/loop_signing.t`, `t/loop_runner.t`, and `t/loop.t` per the §2.D Test Inventory; run `prove -lr t/`.
-- [ ] Task 3.2: Document two-user isolation, `[isolation]` config keys, sudoers/shared-repo requirements, and the signing proxy in `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md`.
+- [x] Task 3.1: Add `t/loop_sign_proxy.t` and update `t/loop_config.t`, `t/loop_signing.t`, `t/loop_runner.t`, and `t/loop.t` per the §2.D Test Inventory; run `prove -lr t/`.
+- [x] Task 3.2: Document two-user isolation, `[isolation]` config keys, sudoers/shared-repo requirements, and the signing proxy in `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md`.
 
 ---
 
