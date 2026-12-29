@@ -23,27 +23,45 @@ After P-1 and P-2 landed, two operational gaps remain:
 
 ## 2. Technical Blueprint
 
-### A. External Log Home (`AAPP::Loop::State`)
-- Default log root (when `log_dir` is not set in `loop.conf`):
-  - Effective UID 0 (or system/service context): `/var/log/aapp-loop/<repo-id>/`
-  - Unprivileged user: `$XDG_STATE_HOME/aapp/loop/<repo-id>/` (falling back to `$HOME/.local/state/aapp/loop/<repo-id>/`).
-- `<repo-id>` is a deterministic, filesystem-safe slug derived from the repository's real path (e.g. basename + short SHA-1/SHA-256 hash so two clones with the same folder name never collide).
-- Optional `[logs]` section with `dir = <path>` overrides the default log root (or `log_dir` — confirm key name in Question 3).
-- `events.jsonl`, `turns/*.log`, and `state/<item-id>.json` all live under `<log-root>/` (zero loop runtime files inside the repo; agents cannot tamper with their own resume cursor).
-- Rotate/prune `events.jsonl` and `turns/` without deleting `state/` when preserving an open resume cursor.
+### A. Deterministic Repo Identifier (`AAPP::Loop::Kit`)
+- `AAPP::Loop::Kit::repo_id($repo_root)` is the single owner of `<repo-id>` used by both `Config` and `State`.
+- Formula: `<sanitized-basename>-<first-8-hex-of-sha256(Cwd::realpath($repo_root))>` using Perl core `Digest::SHA::sha256_hex` (sanitized basename lowercased, non-`[A-Za-z0-9._-]` replaced with `-`, trimmed; fallback `repo` if empty). Two clones with the same folder name never collide, and symlinked paths resolve identically.
 
-### B. 3-Tier Config Resolution (`AAPP::Loop::Config`)
-- All persistent configs live outside the agents' reach under `AAPP::Paths::sys_conf_dir()` (e.g. `/etc/aapp/`), root-owned and not writable by group or others:
+### B. External Log Home (`AAPP::Loop::State`)
+- Default log root (when `[logs]` `dir` is not set in `loop.conf`):
+  - Effective UID 0: `/var/log/aapp-loop`
+  - Unprivileged user: `$XDG_STATE_HOME/aapp/loop`, falling back to `$HOME/.local/state/aapp/loop`. Fail closed (error) if neither `XDG_STATE_HOME` nor `HOME` is set.
+- Optional `[logs]` section with `dir = <path>` overrides the base log root. `<repo-id>` is **always** appended, so the resolved repository log directory is always `<log-root>/<repo-id>/` (safe when set in central `loop.conf` for multiple repos, and uniform across all tiers).
+- `events.jsonl`, `turns/*.log`, and `state/<item-id>.json` all live under `<log-root>/<repo-id>/` (zero loop runtime files inside the repo; agents cannot tamper with logs or their own resume cursor).
+- Separating `state/` from `events.jsonl` and `turns/` allows safe external or future rotation/pruning without touching open resume cursors; built-in log rotation/pruning is deferred out of P-3.
+- `State::format_summary` reports all loaded config sources (noting explicit CLI config when present).
+- **Sibling paths:**
+  - `aapp-loop models` moves its proposed `loop.conf` output from `.plans/pickup/scratch/loop/loop.conf` to `<log-root>/<repo-id>/loop.conf`, prints `<repo-id>` and the per-repo config path (`<sys_conf_dir>/loop/<repo-id>/loop.conf`), and uses the 3-tier merged config when available.
+  - `AAPP::Loop::Item` issue review findings stay in `.plans/pickup/scratch/review/fix-<num>.md` (read by implementer/reviewer agents).
+
+### C. 3-Tier Config Resolution (`AAPP::Loop::Config`)
+- All persistent configs live outside the agents' reach under `AAPP::Loop::Kit::sys_conf_dir()` (e.g. `/etc/aapp/`), root-owned and not writable by group or others (`!(mode & 0022)`):
   1. **Central system config:** `<sys_conf_dir>/loop.conf`
-  2. **Per-repo system config:** `<sys_conf_dir>/loop/<repo-id>/loop.conf` (using the same deterministic `<repo-id>` slug as the log directory)
-  3. **CLI explicit config:** `config <path>` (skips ownership check for tests/trials and notes the file in the summary).
-- Merge behavior: key-by-key in order (`central` → `per-repo` → `cli`), tracking each key's origin file (mirroring `AAPP::Config`'s precedence/origin pattern; `AAPP::Config::load()` itself cannot be reused because it enforces `main.conf`'s `aapp.*` policy allowlist).
-- For repeatable `[commands].allow`, a higher layer setting any `allow =` lines **replaces** the list so per-repo configs can restrict global defaults.
-- Security invariant: forbidden `commands.allow` prefixes (`aapp amend approve|refuse|decision`) remain rejected at every layer.
+  2. **Per-repo system config:** `<sys_conf_dir>/loop/<repo-id>/loop.conf`
+  3. **CLI explicit config:** `config <path>` (skips ownership check for tests/trials and is noted in the summary).
+- Merge & validation behavior:
+  - Missing central or per-repo files are skipped; fail closed if no layer file exists (or if an explicit CLI path is missing/unreadable).
+  - Every **present** file is validated for ownership/mode (central and per-repo), INI syntax, unknown sections/keys, and forbidden `commands.allow` prefixes (`aapp amend approve|refuse|decision`) before merging.
+  - Per-repo and CLI files may be partial (overriding only specific sections/keys). Keys merge in order `central` → `per-repo` → `cli`, tracking each key's origin file and the ordered `sources` list (mirroring `AAPP::Config`'s precedence/origin pattern; `AAPP::Config::load()` itself cannot be reused because it enforces `main.conf`'s `aapp.*` allowlist).
+  - For repeatable `[commands].allow`, a higher layer setting any `allow =` lines **replaces** the list so per-repo configs can restrict global defaults.
+  - Required sections/keys and cross-key invariants (`roles` vs `vendor.*`, reviewer/implementer tier ordering, `[signing]` completeness, `[logs].dir` non-empty) are validated on the merged config.
+  - `Config::load` signature updated cleanly to `load($explicit_path, repo => $repo_root, explicit => 0|1)` (returning `sources` and `origin` on `$cfg`); `Config::propose()` preserves `[logs]` if configured.
 
-### C. Docs & Tests
-- Update `t/loop_config.t` and `t/loop.t` to cover 3-tier resolution, default log dir derivation, `<repo-id>` collision safety, and `[logs].dir` override.
-- Update `README.md` and `ARCHITECTURE.md` with the 3 config layers and the external log layout.
+### D. Test Isolation, Test Inventory & Docs
+- Add `t/lib/AAPP/Loop/TestEnv.pm`: a small host-boundary isolation guard (`AAPP::Loop::TestEnv->new()`) pointing `AAPP_SYS_CONF_DIR`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, and `HOME` into a throwaway `tempdir(CLEANUP => 1)` and restoring `%ENV` on scope exit.
+- Update `scripts/live-trial` so `do_setup()` writes `[logs]\ndir = <trial-dir>/logs` into the trial `loop.conf` and `do_run()` reads `<trial-dir>/logs/<repo-id>/events.jsonl` (so `do_clean()` removes all trial logs cleanly).
+- **Test inventory:**
+  - `t/lib/AAPP/Loop/TestEnv.pm` (new, Task 3.1): host-boundary env isolation guard.
+  - `t/loop_config.t` (altered, Task 3.1): add `Kit::repo_id` tests, 3-tier merge/origin tests, partial override tests, `[commands].allow` replacement and per-layer forbidden-allow rejection, `[logs].dir` validation; isolate host env with `TestEnv`.
+  - `t/loop.t` (altered, Task 3.1): update `State->new` tests for `<log-root>/<repo-id>/`, `state/<item-id>.json`, `<repo-id>` uniqueness, fail-closed when neither `XDG_STATE_HOME` nor `HOME` is set, and multi-source summary formatting; isolate host env with `TestEnv`.
+  - `t/live_trial.t` (altered, Task 3.1): verify `do_setup()` writes `[logs].dir` under `<trial-dir>/logs` and `do_clean()` leaves no logs behind; isolate host env with `TestEnv`.
+  - `t/loop_runner.t`, `t/loop_signing.t`, `t/loop_vendor.t` (unchanged, verified by `prove -lr t/`).
+- Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` with `<repo-id>`, the 3 config tiers, `models` output, and the external log layout.
 
 ### 🔄 Migration & Compatibility Strategy
 - **Compatibility Mode**: `Clean Break`
@@ -53,36 +71,42 @@ After P-1 and P-2 landed, two operational gaps remain:
 
 ## 🔨 3. Implementation Steps & Execution Checklist
 
-### Phase 1: Config Layers
-- [ ] Task 1.1: Add 3-tier config resolution (central system, per-repo general, CLI explicit) in `lib/AAPP/Loop/Config.pm` and wire it in `lib/AAPP/Loop.pm`.
-- [ ] Task 1.2: Add `[logs]` config key (`dir`) validation in `lib/AAPP/Loop/Config.pm`.
+### Phase 1: Repo ID & Config Layers
+- [ ] Task 1.1: Add `repo_id($repo_root)` to `lib/AAPP/Loop/Kit.pm` using core `Digest::SHA`.
+- [ ] Task 1.2: Implement 3-tier config resolution (`central` → `per-repo` → `cli`), per-layer security validation, origin/source tracking, and `[logs].dir` validation (plus `[logs]` preservation in `propose()`) in `lib/AAPP/Loop/Config.pm`.
 
-### Phase 2: External Log Home
-- [ ] Task 2.1: Update `lib/AAPP/Loop/State.pm` to write `events.jsonl`, `turns/*.log`, and `state/<item-id>.json` under `<log-root>/<repo-id>/`, keeping unique turn log filenames and safe directory creation.
-- [ ] Task 2.2: Update `scripts/live-trial` to pass or print the resolved `events.jsonl` path instead of hardcoding `.plans/pickup/scratch/loop/events.jsonl`.
+### Phase 2: External Log Home & CLI Wiring
+- [ ] Task 2.1: Update `lib/AAPP/Loop/State.pm` to resolve `<log-root>/<repo-id>/` (root UID 0, XDG/HOME, or `[logs].dir`), store `events.jsonl`, `turns/*.log`, and `state/<item-id>.json`, fail closed when unprivileged without `XDG_STATE_HOME`/`HOME`, and format multi-source config lines in `format_summary`.
+- [ ] Task 2.2: Wire 3-tier config loading, external `State` initialization, config-source reporting, and `cmd_models` external output + `<repo-id>` / per-repo config path printing in `lib/AAPP/Loop.pm`.
+- [ ] Task 2.3: Update `scripts/live-trial` so `do_setup()` configures `[logs] dir = <trial-dir>/logs` and `do_run()` reads `<trial-dir>/logs/<repo-id>/events.jsonl`.
 
 ### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Update `t/loop_config.t` and `t/loop.t` for 3-tier config lookup, forbidden-allow enforcement across layers, and external log dir placement; run `prove -lr t/`.
-- [ ] Task 3.2: Update `README.md` and `ARCHITECTURE.md` documenting the 3 config tiers and log directory layout.
+- [ ] Task 3.1: Add `t/lib/AAPP/Loop/TestEnv.pm` and update `t/loop_config.t`, `t/loop.t`, and `t/live_trial.t` per the test inventory; run `prove -lr t/`.
+- [ ] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` documenting `<repo-id>`, 3-tier config lookup, `models` output, and external log layout.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
 
 ### 📂 Target Files (Modifications & Additions)
-- [ ] `lib/AAPP/Loop/Config.pm` -> 3-tier config lookup and `[logs].dir` validation.
-- [ ] `lib/AAPP/Loop/State.pm` -> External default log dir resolution (`<repo-id>`) and configurable `log_dir`.
-- [ ] `lib/AAPP/Loop.pm` -> Pass resolved repo/config paths into `Config` and `State`, report config sources in summary.
-- [ ] `scripts/live-trial` -> Print `events.jsonl` from the configured/resolved log dir.
-- [ ] `t/loop_config.t` -> Tests for 3-tier config lookup and `[logs].dir`.
-- [ ] `t/loop.t` -> Tests for external log dir placement and `<repo-id>` uniqueness.
-- [ ] `README.md` -> Document 3-tier config files and log directory defaults.
-- [ ] `ARCHITECTURE.md` -> Update log layout and config resolution notes.
+- [ ] `lib/AAPP/Loop/Kit.pm` -> Single-owner `repo_id($repo_root)` slug generator.
+- [ ] `lib/AAPP/Loop/Config.pm` -> 3-tier config lookup/merge, origin tracking, `[logs].dir` validation, and `propose()` `[logs]` preservation.
+- [ ] `lib/AAPP/Loop/State.pm` -> External default/configured `<log-root>/<repo-id>/` layout (`state/<item-id>.json`) and multi-source summary formatting.
+- [ ] `lib/AAPP/Loop.pm` -> Wire 3-tier `Config` and external `State`, report config sources, update `cmd_models` output path and `<repo-id>` hint.
+- [ ] `scripts/live-trial` -> Configure `[logs].dir` inside trial dir and read resolved `events.jsonl`.
+- [ ] `t/lib/AAPP/Loop/TestEnv.pm` -> Host-boundary test environment isolation guard.
+- [ ] `t/loop_config.t` -> Tests for `repo_id`, 3-tier config lookup/merge, forbidden-allow per layer, and `[logs].dir`.
+- [ ] `t/loop.t` -> Tests for external log dir placement, `state/<item-id>.json`, `<repo-id>` uniqueness, fail-closed env, and summary sources.
+- [ ] `t/live_trial.t` -> Tests for `[logs].dir` in generated trial config and isolated env.
+- [ ] `README.md` -> Document 3-tier config files, `<repo-id>`, `models` output, and external log directory defaults.
+- [ ] `ARCHITECTURE.md` -> Update module map, log layout, and 3-tier config resolution notes.
+- [ ] `.agents/CODEMAP.md` -> Update `Kit`, `Config`, and `State` callable contracts and state management notes.
 
 ### 🛑 Out of Bounds (Do Not Touch)
 - [ ] `lib/AAPP/Loop/Runner.pm` -> Subprocess runner unchanged.
 - [ ] `lib/AAPP/Loop/Signing.pm` -> Signing behavior unchanged.
 - [ ] `lib/AAPP/Loop/Vendor/` -> Vendor adapters unchanged.
+- [ ] `lib/AAPP/Loop/Item.pm` -> Issue findings stay in `.plans/pickup/scratch/review/fix-<num>.md`.
 
 ---
 
@@ -98,3 +122,4 @@ After P-1 and P-2 landed, two operational gaps remain:
 * **2026-12-29:** Drafted after P-2 landed to give logs a proper home outside the repo and support 3-tier `loop.conf` lookup.
 * **2026-12-29:** Resolved Questions 1 & 3: both central and per-repo configs live under `<sys_conf_dir>` (`<sys_conf_dir>/loop.conf` and `<sys_conf_dir>/loop/<repo-id>/loop.conf`), root-owned and out of agents' reach; only explicit `config <path>` skips the ownership check.
 * **2026-12-29:** Resolved Questions 2 & 4: key-by-key merge (`central` → `per-repo` → `cli`, `[commands].allow` replaced when set by a higher layer), and all loop runtime files (`events.jsonl`, `turns/*.log`, `state/<item-id>.json`) live under `<log-root>/<repo-id>/`.
+* **2026-12-29:** Carried design-review decisions into blueprint: single-owner `AAPP::Loop::Kit::repo_id`, uniform `[logs].dir/<repo-id>/` resolution, deferred log rotation, `cmd_models` external output, 3-tier missing/partial-layer merge rules, `scripts/live-trial` `[logs].dir` setup, `t/lib/AAPP/Loop/TestEnv.pm` host-boundary isolation, and `.agents/CODEMAP.md` / `t/live_trial.t` targets.
