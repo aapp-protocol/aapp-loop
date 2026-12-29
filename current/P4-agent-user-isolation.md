@@ -6,7 +6,7 @@
 * **Changelog:** Added: Isolate agent CLI turns under a dedicated OS user with a narrow local signing helper
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `ff5122a` (develop)
 * **Worktree:** .workspace/P4 (plan/P4-agent-user-isolation)
 * **Commits:** `db6bc92`
@@ -151,12 +151,12 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 - **F2** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop.pm` · isolated turns do not pass AAPP_LIB ($kit_base/lib), REPO_ROOT, or AAPP_REPO_ROOT in $env so hooks (.githooks/blast-radius-guard, aapp-pre-commit, aapp-commit-msg) fail under agent_user's minimal HOME; also _build_vendor_cmd silently ignores chown() failure when agent_group is set instead of failing closed — done
 - **F3** 2026-12-29 · Lorand Veres · `lib/AAPP/Loop/SignProxy.pm` · start() silently ignores chown() failures on sock_dir and sock_path when agent_group is configured instead of failing closed; stop() sends only TERM + blocking waitpid with no grace/KILL escalation — done
 - **F4** 2026-12-29 · Lorand Veres · `t/loop_sign_proxy.t` · OpenPGP signing round-trip (--status-fd and [GNUPG:] SIG_CREATED) required by §2.D and Task 3.1 is untested; only SSH mode is covered — done
-- **F5** 2026-12-29 · Lorand Veres · `templates/loop/loop.conf.example` · starter [commands] omits safe read-only skill commands an implementer may invoke (aapp review check, aapp status, aapp group spec); keep README.md ini block verbatim-synced and note that aapp-kit/lib and vendor binaries must be readable/executable by agent_user — planned
+- **F5** 2026-12-29 · Lorand Veres · `templates/loop/loop.conf.example` · starter [commands] omits safe read-only skill commands an implementer may invoke (aapp review check, aapp status, aapp group spec); keep README.md ini block verbatim-synced and note that aapp-kit/lib and vendor binaries must be readable/executable by agent_user — done
 
 ## 🧩 8. Review Fixes
 - [x] F1: Added AAPP_LIB to Runner::build_isolated_cmd allowlist; captured $! immediately after each kill() before checking EPERM; switched sudo fallback to /bin/kill with -- before negative PGID; added AAPP_LIB test in t/loop_runner.t.
 - [x] F2: Added _iso_hook_env passing AAPP_LIB, REPO_ROOT, and AAPP_REPO_ROOT to isolated implementer, reviewer, and request turns; made chown() failures fail closed in _build_vendor_cmd.
 - [x] F3: Made getgrnam/chown failures fail closed (with cleanup) in SignProxy::start; added TERM-grace-KILL escalation in SignProxy::stop.
 - [x] F4: Added OpenPGP round-trip test in t/loop_sign_proxy.t verifying --status-fd output and [GNUPG:] SIG_CREATED via fake gpg-sign wrapper.
-- [ ] F5: Added aapp review check, aapp status, and aapp group spec to templates/loop/loop.conf.example (verbatim-synced to README.md), noted agent_user readability in README.md, and logged deviation DEV-1 on P-4.
+- [x] F5: Added aapp review check, aapp status, and aapp group spec to templates/loop/loop.conf.example (verbatim-synced to README.md), noted agent_user readability in README.md, and logged deviation DEV-1 on P-4.
 
