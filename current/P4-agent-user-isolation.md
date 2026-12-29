@@ -125,6 +125,9 @@ Signing stays strictly inside `aapp-loop`: during each turn, `aapp-loop` exposes
 - [ ] `lib/AAPP/Loop/Vendor/` -> Vendor adapters unchanged.
 - [ ] `scripts/live-trial` -> Trial helper unchanged.
 
+### Amendments
+- **DEV-1** 2026-12-29 · F5: Add read-only commands (aapp review check, aapp status, aapp group spec) to templates/loop/loop.conf.example (synced to README.md) and document agent_user readability requirements for aapp-kit/lib and vendor binaries.
+
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
