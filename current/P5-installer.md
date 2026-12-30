@@ -4,12 +4,12 @@
 * **Target Issue:** none
 * **Plan ID:** P-5
 * **Changelog:** Added: Add idempotent installer script for users, sudoers, loop.conf, binary, and log dir
-* **Commit Mode:** atomic
+* **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
 * **Base:** `7b44401` (develop)
 * **Worktree:** .workspace/P5 (plan/P5-installer)
-* **Commits:** none
+* **Commits:** `0852a8d`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
@@ -134,6 +134,7 @@ This plan adds a centralized OS abstraction module (`lib/AAPP/Loop/OS.pm` — si
 ---
 
 ## 📦 6. Change Log & Refinement History
+* **2026-12-30:** Commit Mode switched to microcommits (config) for 0852a8d.
 * **2026-12-30:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-29:** Drafted from `pickup.md` ("Installer and packaging script") after P-4 landed.
 * **2026-12-29:** Aligned with `agent-planning-kit` P-263 system install layout (`/usr/local/share/aapp-loop`, `/usr/local/bin/aapp-loop` symlink, `AAPP_SYSTEM_PREFIX`, atomic rename-in, `aapp` installed check) and added Question 4 regarding `aapp develop` / home installs.
