@@ -23,6 +23,7 @@ This plan adds a centralized OS abstraction module (`lib/AAPP/Loop/OS.pm` — si
 
 ## 2. Technical Blueprint
 - **Centralized OS & Platform Layer (`lib/AAPP/Loop/OS.pm`):**
+  - **Kit-independent (core Perl only):** Zero dependency on `AAPP::*` kit modules, so `scripts/install` and early startup can detect `$OS`, resolve filesystem paths, and select the privilege-switch tool before locating or loading `aapp`.
   - **Single OS detection:** Sets package-global `our $OS` via `detect($uname_s)` (testable with explicit uname strings) normalizing to `'linux'`, `'freebsd'`, `'openbsd'`, `'darwin'`, or `'unknown'`. Every caller reads `AAPP::Loop::OS` instead of branching on `$^O` or hardcoding Linux paths.
   - **Single OS path resolution:**
     - `find_tool($name, $os)` searches `PATH` plus OS-ordered standard directories (`/usr/local/bin`, `/usr/local/sbin`, `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` — with `/usr/local/*` first on `freebsd`) so `sudo`, `doas`, `visudo`, `pw`, `useradd`, `groupadd`, `usermod` are found even under minimal `PATH`.
