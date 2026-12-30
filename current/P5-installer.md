@@ -6,7 +6,7 @@
 * **Changelog:** Added: Add idempotent installer script for users, sudoers, loop.conf, binary, and log dir
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `7b44401` (develop)
 * **Worktree:** .workspace/P5 (plan/P5-installer)
 * **Commits:** `0852a8d`
@@ -99,7 +99,7 @@ This plan adds a centralized OS abstraction module (`lib/AAPP/Loop/OS.pm` — si
 
 ### Phase 2: Verification & Documentation
 - [x] Task 2.1: Add `t/os.t` (covering `linux`, `freebsd`, `openbsd`, `darwin`, `unknown` detection, paths, `sudo`/`doas` user-swap & kill builders, and account helpers) and `t/installer.t` (testing argument parsing, `dry-run` output, kit check + `allow-dev-kit` trials-only warning, non-root refusal, symlink invocation, `Kit::find_kit`, and `State::default_log_root`); run `prove -lr t/`.
-- [ ] Task 2.2: Add the **Installation** section (including fetch + `sha256` verify + extract snippet, Linux/FreeBSD `sudo`/`doas` notes, and `sudo scripts/install [dry-run]`) and `/var/log/aapp/loop` update to `README.md`, and update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
+- [x] Task 2.2: Add the **Installation** section (including fetch + `sha256` verify + extract snippet, Linux/FreeBSD `sudo`/`doas` notes, and `sudo scripts/install [dry-run]`) and `/var/log/aapp/loop` update to `README.md`, and update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
 
 ---
 
