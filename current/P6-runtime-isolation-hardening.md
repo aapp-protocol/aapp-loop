@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Verify .git/config SHA-256 across agent turns, run Gate A tests as agent_user, snapshot kit settings at run start, and surface active settings in the implementer prompt
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `ed6d64d` (develop)
 * **Worktree:** .workspace/P6 (plan/P6-runtime-isolation-hardening)
 * **Commits:** `ba3b2cb`
@@ -107,7 +107,7 @@ Four runtime gaps remain in `aapp-loop` itself:
 
 ### Phase 3: Verification & Documentation
 - [x] Task 3.1: Add unit tests in `t/loop.t` covering: `.git/config` SHA-256 mismatch refusal, symlink refusal, `config.worktree`/`[include]` hashing, Gate A `agent_user` test execution without signing secrets, run-start kit settings snapshot immunity to mid-run changes, and `implementer_prompt()` active settings rendering for plans and issues; run `prove -lr t/`.
-- [ ] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` to document `.git/config` SHA-256 verification (and `.githooks/` / TOCTOU limits), Gate A `agent_user` test execution, run-start config snapshotting, and the implementer prompt settings section.
+- [x] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` to document `.git/config` SHA-256 verification (and `.githooks/` / TOCTOU limits), Gate A `agent_user` test execution, run-start config snapshotting, and the implementer prompt settings section.
 
 ---
 
