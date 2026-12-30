@@ -9,7 +9,7 @@
 * **Status:** ⚡ In Development
 * **Base:** `ed6d64d` (develop)
 * **Worktree:** .workspace/P6 (plan/P6-runtime-isolation-hardening)
-* **Commits:** none
+* **Commits:** `ba3b2cb`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
