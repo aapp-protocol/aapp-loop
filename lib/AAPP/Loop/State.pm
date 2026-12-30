@@ -11,13 +11,13 @@ use JSON::PP   ();
 use POSIX      ();
 
 # Usage     : my $root = AAPP::Loop::State::default_log_root()
-# Purpose   : Returns the default external log root: /var/log/aapp-loop for UID 0, else
+# Purpose   : Returns the default external log root: /var/log/aapp/loop for UID 0, else
 #             $XDG_STATE_HOME/aapp/loop (falling back to $HOME/.local/state/aapp/loop).
 #             Dies fail-closed if unprivileged with neither XDG_STATE_HOME nor HOME set.
 # Returns   : Directory path string.
 sub default_log_root
 {
-    return '/var/log/aapp-loop' if $> == 0;
+    return '/var/log/aapp/loop' if $> == 0;
     if ( defined $ENV{XDG_STATE_HOME} && $ENV{XDG_STATE_HOME} ne '' ) {
         return File::Spec->catdir( $ENV{XDG_STATE_HOME}, 'aapp', 'loop' );
     }

@@ -12,24 +12,16 @@ use IO::Select  ();
 use POSIX       ();
 use Time::HiRes ();
 
+use AAPP::Loop::OS ();
+
 # Usage     : my $wrapped = AAPP::Loop::Runner::build_isolated_cmd(\@cmd, \%env, $agent_user)
-# Purpose   : Wraps a command in `sudo -n -H -u <agent_user> -- /usr/bin/env KEY=VAL ... <cmd>`
-#             passing only explicitly allowlisted non-secret environment variables (no shell, no -E).
+# Purpose   : Wraps a command in sudo/doas with allowlisted non-secret env vars via AAPP::Loop::OS
+#             (no shell, no sudo -E).
 # Returns   : Arrayref command list.
 sub build_isolated_cmd
 {
     my ( $cmd, $env, $agent_user ) = @_;
-    return [ @$cmd ] if !defined $agent_user || $agent_user eq '';
-
-    my @kv;
-    if ( ref $env eq 'HASH' ) {
-        for my $k ( sort keys %$env ) {
-            next unless defined $env->{$k};
-            next unless $k =~ /\A(?:GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|AAPP_LOOP_SIGN_SOCK|AAPP_LIB|AAPP_AGENT_[A-Z0-9_]+|REPO_ROOT|AAPP_REPO_ROOT|PATH|LANG|LC_[A-Z0-9_]+|TERM|HOME|XDG_[A-Z0-9_]+)\z/;
-            push @kv, "$k=$env->{$k}";
-        }
-    }
-    return [ 'sudo', '-n', '-H', '-u', $agent_user, '--', '/usr/bin/env', @kv, @$cmd ];
+    return AAPP::Loop::OS::build_user_swap_cmd( $cmd, $env, $agent_user );
 }
 
 # Usage     : my $handle = AAPP::Loop::Runner::start(cmd => \@cmd, cwd => $dir, env => \%env, stdin => $text, agent_user => $user)
@@ -272,7 +264,8 @@ sub stop
     my $agent_user = $h->{agent_user};
     my $sudo_kill  = $opt{sudo_kill} // sub {
         my ( $sig, $target_pid ) = @_;
-        system( 'sudo', '-n', '-u', $agent_user, '--', '/bin/kill', "-$sig", '--', "$target_pid" );
+        my $kill_cmd = AAPP::Loop::OS::build_user_kill_cmd( $sig, $target_pid, $agent_user );
+        system { $kill_cmd->[0] } @$kill_cmd;
     };
 
     $h->{stopped}  = 1;

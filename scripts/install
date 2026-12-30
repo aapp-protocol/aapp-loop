@@ -1,0 +1,634 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+use v5.26;
+
+use Cwd            ();
+use File::Basename ();
+use File::Copy     ();
+use File::Path     ();
+use File::Spec     ();
+use File::Temp     ();
+
+my $SCRIPT_REAL = Cwd::realpath($0) // File::Spec->rel2abs($0);
+my $SRC_DIR     = File::Basename::dirname( File::Basename::dirname($SCRIPT_REAL) );
+unshift @INC, File::Spec->catdir( $SRC_DIR, 'lib' );
+
+binmode( $_, ':utf8' ) for ( \*STDIN, \*STDOUT, \*STDERR );
+utf8::decode($_) for @ARGV;
+
+require AAPP::Loop::OS;
+require AAPP::Loop::Kit;
+
+exit main(@ARGV);
+
+# Usage     : my ($ok, $opts, $err) = parse_args(@argv)
+# Purpose   : Parses bare-token arguments for install (default) and uninstall.
+#             Refuses unknown words, --flags, and unsafe names or paths.
+# Returns   : (1, \%opts, undef) or (0, undef, $error).
+sub parse_args
+{
+    my (@argv) = @_;
+
+    my $cmd = 'install';
+    if ( @argv && ( $argv[0] eq 'install' || $argv[0] eq 'uninstall' ) ) {
+        $cmd = shift @argv;
+    }
+
+    my $default_prefix = ( defined $ENV{AAPP_SYSTEM_PREFIX} && $ENV{AAPP_SYSTEM_PREFIX} ne '' )
+        ? $ENV{AAPP_SYSTEM_PREFIX}
+        : '/usr/local';
+    my $default_sysconf = ( defined $ENV{AAPP_SYS_CONF_DIR} && $ENV{AAPP_SYS_CONF_DIR} ne '' )
+        ? $ENV{AAPP_SYS_CONF_DIR}
+        : '/etc/aapp';
+
+    my %opts = (
+        cmd           => $cmd,
+        prefix        => $default_prefix,
+        sysconf       => $default_sysconf,
+        logroot       => '/var/log/aapp/loop',
+        sudoers       => AAPP::Loop::OS::sudoers_path(),
+        loop_user     => 'aapp-loop',
+        agent_user    => 'aapp-agent',
+        agent_group   => 'aapp-loop',
+        allow_dev_kit => 0,
+        dry_run       => 0,
+    );
+
+    my %install_val = map { $_ => 1 } qw(prefix sysconf logroot sudoers loop_user agent_user agent_group);
+    my %uninst_val  = map { $_ => 1 } qw(prefix sudoers);
+
+    while (@argv) {
+        my $tok = shift @argv;
+        if ( $tok =~ /\A-/ ) {
+            return ( 0, undef, "unknown option '$tok' (use bare tokens, not --flags)" );
+        }
+        if ( $tok eq 'dry-run' ) {
+            $opts{dry_run} = 1;
+        }
+        elsif ( $tok eq 'allow-dev-kit' && $cmd eq 'install' ) {
+            $opts{allow_dev_kit} = 1;
+        }
+        elsif ( ( $cmd eq 'install' && $install_val{$tok} ) || ( $cmd eq 'uninstall' && $uninst_val{$tok} ) ) {
+            my $val = shift @argv;
+            return ( 0, undef, "$tok requires a value" ) unless defined $val && $val ne '';
+            return ( 0, undef, "$tok contains invalid control characters" ) if $val =~ /[\r\n\0]/;
+            $opts{$tok} = $val;
+        }
+        else {
+            return ( 0, undef, "unknown argument '$tok' for '$cmd'" );
+        }
+    }
+
+    for my $k (qw(loop_user agent_user agent_group)) {
+        if ( $opts{$k} !~ /\A[A-Za-z_][A-Za-z0-9_-]*\z/ ) {
+            return ( 0, undef, "invalid account name '$opts{$k}' for $k" );
+        }
+    }
+
+    for my $k (qw(prefix sysconf logroot sudoers)) {
+        $opts{$k} =~ s{/+\z}{} unless $opts{$k} eq '/';
+    }
+
+    return ( 1, \%opts, undef );
+}
+
+# Usage     : my $rc = main(@argv)
+# Purpose   : Dispatches install or uninstall after validating arguments.
+# Returns   : 0 on success, 1 on refusal or failure.
+sub main
+{
+    my (@argv) = @_;
+    my ( $ok, $opts, $err ) = parse_args(@argv);
+    if ( !$ok ) {
+        print STDERR "aapp-loop: $err\n";
+        return 1;
+    }
+
+    my $rc = eval {
+        return $opts->{cmd} eq 'uninstall' ? do_uninstall($opts) : do_install($opts);
+    };
+    if ($@) {
+        my $msg = $@;
+        $msg =~ s/\s+\z//;
+        $msg = "aapp-loop: $msg" unless $msg =~ /\Aaapp-loop:/;
+        print STDERR "$msg\n";
+        return 1;
+    }
+    return $rc;
+}
+
+# Usage     : my ($ok, $kind, $path, $err) = check_kit($opts)
+# Purpose   : Verifies an AAPP kit is installed, preferring <prefix>/share/aapp-kit
+#             and refusing dev/home kits unless allow-dev-kit is set.
+# Returns   : (1, 'system'|'dev', $kit_path, undef) or (0, undef, $path_or_undef, $error).
+sub check_kit
+{
+    my ($opts) = @_;
+    my $sys_kit = File::Spec->catdir( $opts->{prefix}, 'share', 'aapp-kit' );
+    if ( AAPP::Loop::Kit::is_kit($sys_kit) ) {
+        my $real = Cwd::realpath($sys_kit) // $sys_kit;
+        return ( 1, 'system', $real, undef );
+    }
+
+    my ( $fok, $found ) = AAPP::Loop::Kit::find_kit();
+    if ( $fok && defined $found ) {
+        if ( $opts->{allow_dev_kit} ) {
+            return ( 1, 'dev', $found, undef );
+        }
+        return (
+            0,
+            undef,
+            $found,
+            "system AAPP kit not found at '$sys_kit' (found non-system kit at '$found'); "
+                . "run 'sudo aapp install' first, or pass 'allow-dev-kit' for trials only"
+        );
+    }
+
+    return ( 0, undef, undef, "no AAPP kit found at '$sys_kit' or on PATH; install aapp first" );
+}
+
+# Usage     : my $rc = do_install($opts)
+# Purpose   : Executes or previews all idempotent host installation steps.
+# Returns   : 0 on success, 1 on refusal.
+sub do_install
+{
+    my ($opts) = @_;
+    my $dry = $opts->{dry_run};
+
+    # 1. Require UID 0 unless dry-run.
+    if ( !$dry && $> != 0 ) {
+        print STDERR "aapp-loop: install must be run as root (UID 0), or pass 'dry-run'\n";
+        return 1;
+    }
+
+    # Verify source layout before touching the host.
+    for my $item (qw(aapp-loop lib libexec templates)) {
+        my $p = File::Spec->catfile( $SRC_DIR, $item );
+        if ( !-e $p ) {
+            print STDERR "aapp-loop: installer source missing '$item' under '$SRC_DIR'\n";
+            return 1;
+        }
+    }
+
+    # 2. Check AAPP kit installation.
+    my ( $kok, $kkind, $kpath, $kerr ) = check_kit($opts);
+    if ( !$kok ) {
+        print STDERR "aapp-loop: $kerr\n";
+        return 1;
+    }
+
+    my $prefix  = $opts->{prefix};
+    my $dest    = File::Spec->catdir( $prefix, 'share', 'aapp-loop' );
+    my $bin_dir = File::Spec->catdir( $prefix, 'bin' );
+    my $bin_lnk = File::Spec->catfile( $bin_dir, 'aapp-loop' );
+    my $sysconf = $opts->{sysconf};
+    my $conf    = File::Spec->catfile( $sysconf, 'loop.conf' );
+    my $conf_d  = File::Spec->catdir( $sysconf, 'loop' );
+    my $logroot = $opts->{logroot};
+    my $sudoers = $opts->{sudoers};
+    my $luser   = $opts->{loop_user};
+    my $auser   = $opts->{agent_user};
+    my $agroup  = $opts->{agent_group};
+
+    my ( $esc_kind, $esc_path ) = AAPP::Loop::OS::resolve_escalator();
+    my $env_bin  = AAPP::Loop::OS::env_bin();
+    my $kill_bin = AAPP::Loop::OS::kill_bin();
+
+    if ( $kkind eq 'dev' ) {
+        print STDERR "aapp-loop: warning: using non-system kit at '$kpath' (allow-dev-kit is for trials only; "
+            . "without a system kit install, guarded kit settings still come from .git/config)\n";
+    }
+
+    print( $dry ? "=== aapp-loop install (dry-run) ===\n" : "=== aapp-loop install ===\n" );
+    print "os: $AAPP::Loop::OS::OS (escalator: $esc_kind at $esc_path)\n";
+    print "kit: $kkind ($kpath)\n";
+
+    # 3. Group and users.
+    _ensure_accounts( $opts, $dry );
+
+    # 4. Atomic staged install under <prefix>/share/aapp-loop + symlink.
+    if ($dry) {
+        print "[dry-run] install root:root (0755/0644) from '$SRC_DIR' -> '$dest'\n";
+        print "[dry-run] symlink '$bin_lnk' -> '$dest/aapp-loop'\n";
+    }
+    else {
+        _atomic_install_tree( $SRC_DIR, $dest, $bin_dir, $bin_lnk );
+        print "installed '$dest' (root:root) and symlink '$bin_lnk'\n";
+    }
+
+    # 5. Seed <sysconf>/loop.conf only if absent.
+    if ( -e $conf ) {
+        print( ( $dry ? '[dry-run] ' : '' ) . "keep existing '$conf'\n" );
+    }
+    elsif ($dry) {
+        print "[dry-run] create '$conf' (0644, root:root) from templates/loop/loop.conf.example with [logs].dir = $logroot\n";
+    }
+    else {
+        _ensure_dir( $sysconf, 0755, 0, 0 );
+        _seed_loop_conf( File::Spec->catfile( $SRC_DIR, 'templates', 'loop', 'loop.conf.example' ), $conf, $logroot );
+        print "created '$conf' (0644, root:root) with [logs].dir = $logroot\n";
+    }
+
+    # 6. Per-repo config dir <sysconf>/loop/.
+    if ($dry) {
+        print "[dry-run] ensure '$conf_d' (0755, root:root)\n";
+    }
+    else {
+        _ensure_dir( $conf_d, 0755, 0, 0 );
+        print "ensured '$conf_d' (0755, root:root)\n";
+    }
+
+    # 7. Privilege-switch rules (sudoers or doas.conf guidance).
+    if ( $esc_kind eq 'sudo' ) {
+        my $rules = _sudoers_content( $luser, $auser, $env_bin, $kill_bin );
+        if ($dry) {
+            my $visudo = AAPP::Loop::OS::find_tool('visudo') // 'visudo';
+            print "[dry-run] write '$sudoers' (0440, root:root) and validate with '$visudo -cf':\n";
+            for my $line ( split /\n/, $rules ) {
+                print "  $line\n";
+            }
+        }
+        else {
+            _install_sudoers( $sudoers, $rules );
+            print "installed '$sudoers' (0440, root:root, visudo validated)\n";
+        }
+    }
+    else {
+        my $doas_path = AAPP::Loop::OS::doas_conf_path();
+        print "doas detected; add these rules to '$doas_path' manually (existing file not modified):\n";
+        print "  permit nopass $luser as $auser cmd $env_bin\n";
+        print "  permit nopass $luser as $auser cmd $kill_bin\n";
+    }
+
+    # 8. Log directory (/var/log/aapp parent + 0700 <loop_user>:<loop_user> logroot).
+    my $under_var_log_aapp = ( $logroot =~ m{\A/var/log/aapp(?:/|\z)} ) ? 1 : 0;
+    if ($dry) {
+        print "[dry-run] ensure '/var/log/aapp' (0755, root:root)\n" if $under_var_log_aapp;
+        print "[dry-run] ensure '$logroot' (0700, $luser:$luser)\n";
+    }
+    else {
+        _ensure_dir( '/var/log/aapp', 0755, 0, 0 ) if $under_var_log_aapp;
+        my @pw = getpwnam($luser);
+        die "aapp-loop: user '$luser' not found when creating log directory '$logroot'\n" unless @pw;
+        _ensure_dir( $logroot, 0700, $pw[2], $pw[3] );
+        print "ensured '$logroot' (0700, $luser:$luser)\n";
+    }
+
+    return 0;
+}
+
+# Usage     : my $rc = do_uninstall($opts)
+# Purpose   : Safely removes installed share dir, symlink (only if pointing into
+#             <prefix>/share/aapp-loop), and sudoers file, keeping users/configs/logs.
+# Returns   : 0 on success, 1 on refusal.
+sub do_uninstall
+{
+    my ($opts) = @_;
+    my $dry = $opts->{dry_run};
+
+    if ( !$dry && $> != 0 ) {
+        print STDERR "aapp-loop: uninstall must be run as root (UID 0), or pass 'dry-run'\n";
+        return 1;
+    }
+
+    my $prefix  = $opts->{prefix};
+    my $dest    = File::Spec->catdir( $prefix, 'share', 'aapp-loop' );
+    my $bin_lnk = File::Spec->catfile( $prefix, 'bin', 'aapp-loop' );
+    my $sudoers = $opts->{sudoers};
+
+    print( $dry ? "=== aapp-loop uninstall (dry-run) ===\n" : "=== aapp-loop uninstall ===\n" );
+
+    # Remove symlink only if it points into <prefix>/share/aapp-loop.
+    if ( -l $bin_lnk ) {
+        my $target = readlink($bin_lnk);
+        my $abs_t  = defined $target ? File::Spec->rel2abs( $target, File::Basename::dirname($bin_lnk) ) : '';
+        my $norm_d = File::Spec->canonpath($dest);
+        my $norm_t = File::Spec->canonpath($abs_t);
+        if ( $norm_t eq $norm_d || index( $norm_t, "$norm_d/" ) == 0 ) {
+            if ($dry) {
+                print "[dry-run] remove symlink '$bin_lnk' -> '$target'\n";
+            }
+            else {
+                unlink($bin_lnk) or die "aapp-loop: cannot remove '$bin_lnk': $!\n";
+                print "removed symlink '$bin_lnk'\n";
+            }
+        }
+        else {
+            print "skip '$bin_lnk' (points to '$target', outside '$dest')\n";
+        }
+    }
+    elsif ( -e $bin_lnk ) {
+        print "skip '$bin_lnk' (not a symlink)\n";
+    }
+    else {
+        print( ( $dry ? '[dry-run] ' : '' ) . "symlink '$bin_lnk' not present\n" );
+    }
+
+    if ( -d $dest ) {
+        if ($dry) {
+            print "[dry-run] remove directory '$dest'\n";
+        }
+        else {
+            File::Path::remove_tree($dest);
+            print "removed '$dest'\n";
+        }
+    }
+    else {
+        print( ( $dry ? '[dry-run] ' : '' ) . "directory '$dest' not present\n" );
+    }
+
+    if ( -e $sudoers || -l $sudoers ) {
+        if ($dry) {
+            print "[dry-run] remove '$sudoers'\n";
+        }
+        else {
+            unlink($sudoers) or die "aapp-loop: cannot remove '$sudoers': $!\n";
+            print "removed '$sudoers'\n";
+        }
+    }
+    else {
+        print( ( $dry ? '[dry-run] ' : '' ) . "sudoers '$sudoers' not present\n" );
+    }
+
+    print "kept users, configs (<sysconf>/loop.conf, <sysconf>/loop/), and logs (<logroot>) intact\n";
+    return 0;
+}
+
+# Usage     : _ensure_accounts($opts, $dry)
+# Purpose   : Ensures shared group, loop_user, agent_user, and group memberships
+#             (including 'aapp' group for /var/log/aapp/kit.log when present).
+# Returns   : Nothing (dies on command failure).
+sub _ensure_accounts
+{
+    my ( $opts, $dry ) = @_;
+    my $luser  = $opts->{loop_user};
+    my $auser  = $opts->{agent_user};
+    my $agroup = $opts->{agent_group};
+
+    if ( !defined getgrnam($agroup) ) {
+        my $cmd = AAPP::Loop::OS::group_add_cmd($agroup);
+        _run_or_print( $cmd, "create group '$agroup'", $dry );
+    }
+    else {
+        print( ( $dry ? '[dry-run] ' : '' ) . "group '$agroup' already exists\n" );
+    }
+
+    for my $u ( $luser, $auser ) {
+        if ( !defined getpwnam($u) ) {
+            my $cmd = AAPP::Loop::OS::user_add_cmd( $u, $agroup );
+            _run_or_print( $cmd, "create user '$u' (group '$agroup')", $dry );
+        }
+        else {
+            print( ( $dry ? '[dry-run] ' : '' ) . "user '$u' already exists\n" );
+        }
+
+        if ( !_user_in_group( $u, $agroup ) ) {
+            my $cmd = AAPP::Loop::OS::group_add_member_cmd( $agroup, $u );
+            _run_or_print( $cmd, "add '$u' to group '$agroup'", $dry );
+        }
+    }
+
+    # Add both users to system group 'aapp' when present (P-263 /var/log/aapp/kit.log).
+    if ( defined getgrnam('aapp') ) {
+        for my $u ( $luser, $auser ) {
+            if ( !_user_in_group( $u, 'aapp' ) ) {
+                my $cmd = AAPP::Loop::OS::group_add_member_cmd( 'aapp', $u );
+                _run_or_print( $cmd, "add '$u' to group 'aapp' (for /var/log/aapp/kit.log)", $dry );
+            }
+        }
+    }
+    else {
+        print( ( $dry ? '[dry-run] ' : '' ) . "group 'aapp' not present (when present, adds '$luser' and '$auser' for /var/log/aapp/kit.log)\n" );
+    }
+}
+
+# Usage     : my $bool = _user_in_group($user, $group)
+# Purpose   : Checks whether an existing user is a primary or supplementary member of group.
+# Returns   : 1 if already a member, 0 otherwise.
+sub _user_in_group
+{
+    my ( $user, $group ) = @_;
+    my ( undef, undef, $gid, $members ) = getgrnam($group);
+    return 0 unless defined $gid;
+    my @pw = getpwnam($user);
+    return 1 if @pw && $pw[3] == $gid;
+    return 0 unless defined $members && $members ne '';
+    for my $m ( split /\s+/, $members ) {
+        return 1 if $m eq $user;
+    }
+    return 0;
+}
+
+# Usage     : _run_or_print(\@cmd, $label, $dry)
+# Purpose   : Prints a command in dry-run mode or executes it directly without a shell.
+# Returns   : Nothing (dies on non-zero exit).
+sub _run_or_print
+{
+    my ( $cmd, $label, $dry ) = @_;
+    if ($dry) {
+        print "[dry-run] $label: " . join( ' ', @$cmd ) . "\n";
+        return;
+    }
+    my $rc = system { $cmd->[0] } @$cmd;
+    if ( $rc != 0 ) {
+        my $code = $rc >> 8;
+        die "aapp-loop: failed to $label (" . join( ' ', @$cmd ) . " exited $code)\n";
+    }
+    print "$label\n";
+}
+
+# Usage     : _atomic_install_tree($src_dir, $dest, $bin_dir, $bin_lnk)
+# Purpose   : Stages aapp-loop, lib, libexec, templates with strict root:root modes
+#             and no symlinks, then atomically swaps into place with rollback on error.
+# Returns   : Nothing (dies on failure).
+sub _atomic_install_tree
+{
+    my ( $src_dir, $dest, $bin_dir, $bin_lnk ) = @_;
+
+    my $share_parent = File::Basename::dirname($dest);
+    _ensure_dir( $share_parent, 0755, 0, 0 );
+    _ensure_dir( $bin_dir,      0755, 0, 0 );
+
+    my $stage  = "$dest.stage.$$";
+    my $backup = "$dest.old.$$";
+    File::Path::remove_tree($stage) if -e $stage;
+    File::Path::make_path($stage);
+    chmod( 0755, $stage ) or die "chmod '$stage': $!\n";
+    chown( 0, 0, $stage ) or die "chown '$stage': $!\n";
+
+    eval {
+        _copy_file_strict( File::Spec->catfile( $src_dir, 'aapp-loop' ), File::Spec->catfile( $stage, 'aapp-loop' ), 0755 );
+        _copy_tree_strict( File::Spec->catdir( $src_dir, 'lib' ),       File::Spec->catdir( $stage, 'lib' ),       0644 );
+        _copy_tree_strict( File::Spec->catdir( $src_dir, 'libexec' ),   File::Spec->catdir( $stage, 'libexec' ),   0755 );
+        _copy_tree_strict( File::Spec->catdir( $src_dir, 'templates' ), File::Spec->catdir( $stage, 'templates' ), 0644 );
+    };
+    if ($@) {
+        my $err = $@;
+        File::Path::remove_tree($stage);
+        die $err;
+    }
+
+    my $had_old = -e $dest ? 1 : 0;
+    if ($had_old) {
+        File::Path::remove_tree($backup) if -e $backup;
+        rename( $dest, $backup ) or do {
+            my $err = "aapp-loop: cannot move '$dest' aside: $!\n";
+            File::Path::remove_tree($stage);
+            die $err;
+        };
+    }
+
+    if ( !rename( $stage, $dest ) ) {
+        my $err = "aapp-loop: cannot move staged install into '$dest': $!\n";
+        rename( $backup, $dest ) if $had_old;
+        File::Path::remove_tree($stage);
+        die $err;
+    }
+
+    File::Path::remove_tree($backup) if $had_old;
+
+    my $tmp_lnk = "$bin_lnk.tmp.$$";
+    unlink($tmp_lnk) if -l $tmp_lnk || -e $tmp_lnk;
+    symlink( File::Spec->catfile( $dest, 'aapp-loop' ), $tmp_lnk )
+        or die "aapp-loop: cannot create symlink '$tmp_lnk': $!\n";
+    rename( $tmp_lnk, $bin_lnk ) or do {
+        unlink($tmp_lnk);
+        die "aapp-loop: cannot install symlink '$bin_lnk': $!\n";
+    };
+}
+
+# Usage     : _copy_file_strict($src, $dst, $mode)
+# Purpose   : Copies a regular file (refusing symlinks), setting root:root and exact mode.
+# Returns   : Nothing (dies on error).
+sub _copy_file_strict
+{
+    my ( $src, $dst, $mode ) = @_;
+    die "aapp-loop: refusing symlink in source tree: '$src'\n" if -l $src;
+    die "aapp-loop: expected regular file: '$src'\n"           if !-f $src;
+    File::Copy::copy( $src, $dst ) or die "aapp-loop: copy '$src' -> '$dst': $!\n";
+    chmod( $mode, $dst ) or die "aapp-loop: chmod '$dst': $!\n";
+    chown( 0, 0, $dst )  or die "aapp-loop: chown '$dst': $!\n";
+}
+
+# Usage     : _copy_tree_strict($src, $dst, $file_mode)
+# Purpose   : Recursively copies a directory tree, refusing symlinks and enforcing
+#             root:root 0755 on dirs and $file_mode (no setuid/setgid/foreign write) on files.
+# Returns   : Nothing (dies on error).
+sub _copy_tree_strict
+{
+    my ( $src, $dst, $file_mode ) = @_;
+    die "aapp-loop: refusing symlink in source tree: '$src'\n" if -l $src;
+    die "aapp-loop: expected directory: '$src'\n"              if !-d $src;
+
+    File::Path::make_path($dst);
+    chmod( 0755, $dst ) or die "aapp-loop: chmod '$dst': $!\n";
+    chown( 0, 0, $dst ) or die "aapp-loop: chown '$dst': $!\n";
+
+    opendir( my $dh, $src ) or die "aapp-loop: opendir '$src': $!\n";
+    my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+    closedir($dh);
+
+    for my $name (@entries) {
+        my $s = File::Spec->catfile( $src, $name );
+        my $d = File::Spec->catfile( $dst, $name );
+        die "aapp-loop: refusing symlink in source tree: '$s'\n" if -l $s;
+        if ( -d $s ) {
+            _copy_tree_strict( $s, $d, $file_mode );
+        }
+        elsif ( -f $s ) {
+            _copy_file_strict( $s, $d, $file_mode );
+        }
+        else {
+            die "aapp-loop: refusing non-regular entry in source tree: '$s'\n";
+        }
+    }
+}
+
+# Usage     : _seed_loop_conf($template_path, $dest_path, $logroot)
+# Purpose   : Writes starter loop.conf from template with [logs].dir set, root:root 0644.
+# Returns   : Nothing (dies on error).
+sub _seed_loop_conf
+{
+    my ( $tpl, $dest, $logroot ) = @_;
+    open( my $in, '<:utf8', $tpl ) or die "aapp-loop: cannot read '$tpl': $!\n";
+    my $content = do { local $/; <$in> };
+    close($in);
+
+    $content =~ s/\s*\z/\n/;
+    $content .= "\n[logs]\ndir = $logroot\n";
+
+    my $tmp = "$dest.tmp.$$";
+    open( my $out, '>:utf8', $tmp ) or die "aapp-loop: cannot write '$tmp': $!\n";
+    print {$out} $content;
+    close($out) or die "aapp-loop: close '$tmp': $!\n";
+
+    chmod( 0644, $tmp ) or die "aapp-loop: chmod '$tmp': $!\n";
+    chown( 0, 0, $tmp ) or die "aapp-loop: chown '$tmp': $!\n";
+    rename( $tmp, $dest ) or do {
+        unlink($tmp);
+        die "aapp-loop: cannot install '$dest': $!\n";
+    };
+}
+
+# Usage     : my $text = _sudoers_content($loop_user, $agent_user, $env_bin, $kill_bin)
+# Purpose   : Formats the narrow sudoers drop-in with !use_pty and NOPASSWD for env and kill.
+# Returns   : Multi-line sudoers string.
+sub _sudoers_content
+{
+    my ( $luser, $auser, $env_bin, $kill_bin ) = @_;
+    return join(
+        "\n",
+        '# Managed by aapp-loop scripts/install',
+        "Defaults:$luser !use_pty",
+        "$luser ALL=($auser) NOPASSWD: $env_bin, $kill_bin",
+        '',
+    );
+}
+
+# Usage     : _install_sudoers($dest_path, $content)
+# Purpose   : Writes sudoers drop-in to a temp file, validates via visudo -cf, and installs 0440 root:root.
+# Returns   : Nothing (dies fail-closed if visudo is missing or validation fails).
+sub _install_sudoers
+{
+    my ( $dest, $content ) = @_;
+    my $visudo = AAPP::Loop::OS::find_tool('visudo')
+        or die "aapp-loop: 'visudo' not found; cannot validate sudoers file '$dest'\n";
+
+    my $dir = File::Basename::dirname($dest);
+    _ensure_dir( $dir, 0750, 0, 0 ) if !-d $dir;
+
+    my ( $fh, $tmp ) = File::Temp::tempfile( '.aapp-loop-sudoers.XXXXXX', DIR => $dir, UNLINK => 0 );
+    binmode( $fh, ':utf8' );
+    print {$fh} $content;
+    close($fh) or do {
+        unlink($tmp);
+        die "aapp-loop: close '$tmp': $!\n";
+    };
+
+    chmod( 0440, $tmp ) or do { unlink($tmp); die "aapp-loop: chmod '$tmp': $!\n" };
+    chown( 0, 0, $tmp ) or do { unlink($tmp); die "aapp-loop: chown '$tmp': $!\n" };
+
+    my $rc = system { $visudo } $visudo, '-cf', $tmp;
+    if ( $rc != 0 ) {
+        unlink($tmp);
+        die "aapp-loop: visudo validation failed for '$dest'; aborted\n";
+    }
+
+    rename( $tmp, $dest ) or do {
+        unlink($tmp);
+        die "aapp-loop: cannot install '$dest': $!\n";
+    };
+}
+
+# Usage     : _ensure_dir($dir, $mode, $uid, $gid)
+# Purpose   : Creates directory if absent and enforces ownership and permissions.
+# Returns   : Nothing (dies on failure).
+sub _ensure_dir
+{
+    my ( $dir, $mode, $uid, $gid ) = @_;
+    File::Path::make_path($dir) if !-d $dir;
+    chmod( $mode, $dir )        or die "aapp-loop: chmod '$dir': $!\n";
+    chown( $uid, $gid, $dir )   or die "aapp-loop: chown '$dir': $!\n";
+}

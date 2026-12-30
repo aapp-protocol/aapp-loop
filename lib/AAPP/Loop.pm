@@ -85,7 +85,7 @@ sub parse_args
 sub main
 {
     my ( $argv, %ctx ) = @_;
-    my $base_dir = $ctx{base_dir} // Cwd::realpath( File::Spec->catdir( File::Basename::dirname($0) ) );
+    my $base_dir = $ctx{base_dir} // File::Basename::dirname( Cwd::realpath($0) );
     my $libexec  = File::Spec->catdir( $base_dir, 'libexec' );
     my $tpl_dir  = File::Spec->catdir( $base_dir, 'templates', 'loop' );
 

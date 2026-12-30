@@ -28,6 +28,7 @@
 ├── lib/AAPP/
 │   ├── Loop.pm                    # CLI parsing, pre-flight, queue loop, rounds and tries
 │   └── Loop/
+│       ├── OS.pm                  # Single OS detection, paths, sudo/doas builders, account helpers
 │       ├── Kit.pm                 # Locates and loads the AAPP kit
 │       ├── Config.pm              # Reads, validates and proposes loop.conf
 │       ├── Runner.pm              # Starts, monitors and stops CLI subprocesses
@@ -41,15 +42,20 @@
 ├── libexec/
 │   ├── gpg-sign                   # Non-interactive gpg signing wrapper
 │   └── passphrase                 # Prints first line of passphrase_cmd (also SSH_ASKPASS)
+├── scripts/
+│   ├── install                    # Idempotent local host installer and safe uninstaller
+│   └── live-trial                 # Throwaway SSH-signed repo helper for live verification
 ├── templates/loop/
 │   ├── implementer.md             # Fixed implementer prompt instructions
 │   └── reviewer.md                # Fixed implementation reviewer prompt instructions
 ├── t/
+│   ├── installer.t                # Installer, symlink invocation, system-kit & log-root tests
 │   ├── loop.t                     # CLI, State, Item, gates, queue, templates and handoff tests
 │   ├── loop_config.t              # Kit discovery and loop.conf validation tests
 │   ├── loop_runner.t              # Subprocess, quoting, large stdin, UTF-8 split and stop tests
 │   ├── loop_signing.t             # SSH signing and passphrase_cmd tests
-│   └── loop_vendor.t              # Vendor command-building and output parsing tests
+│   ├── loop_vendor.t              # Vendor command-building and output parsing tests
+│   └── os.t                       # Cross-OS detection, paths, sudo/doas & account helper tests
 ├── README.md                      # User and operator guide
 ├── CHANGELOG.md                   # Public release notes & keep-a-changelog ledger
 ├── ARCHITECTURE.md                # High-level architecture and invariants
@@ -108,12 +114,12 @@ CLI args -> Pre-flight -> Collect queue (issues before plans for `all`)
 - `libexec/passphrase` runs `passphrase_cmd` as an argv list (no shell) and prints only its first line; the passphrase never enters arguments, logs, or events.
 - `libexec/gpg-sign` clears `FD_CLOEXEC` on the passphrase pipe fd and preserves `STDIN` so `gpg` receives git's commit data directly.
 - `test_signature()` runs `git commit-tree -S HEAD^{tree}` at pre-flight and before every turn without creating commits or moving refs.
-- When `[isolation]` is configured, vendor CLIs run via `sudo -n -H -u <agent_user> -- /usr/bin/env ...` with an explicit env allowlist (never `sudo -E`). Implementer turns receive only a short-lived Unix domain socket (`AAPP_LOOP_SIGN_SOCK`) served by a forked `AAPP::Loop::SignProxy` child using length-prefixed `(format, payload)` frames (`64 KiB` max payload, `max_signs_per_turn` cap) and `libexec/sign-client` (SSH `<file>.sig` and OpenPGP `--status-fd` + `SIG_CREATED`). Reviewer and request turns receive no signing socket. Private keys, `passphrase_cmd`, and `state/<item-id>.json` never leave `aapp-loop`.
+- When `[isolation]` is configured, vendor CLIs run via `AAPP::Loop::OS::build_user_swap_cmd` (`sudo -n -H -u <agent_user> -- /usr/bin/env ...` or `doas -n -u <agent_user> -- /usr/bin/env ...`, never `sudo -E`) with an explicit env allowlist, and `Runner::stop()` delegates signal escalation to `AAPP::Loop::OS::build_user_kill_cmd`. Implementer turns receive only a short-lived Unix domain socket (`AAPP_LOOP_SIGN_SOCK`) served by a forked `AAPP::Loop::SignProxy` child using length-prefixed `(format, payload)` frames (`64 KiB` max payload, `max_signs_per_turn` cap) and `libexec/sign-client` (SSH `<file>.sig` and OpenPGP `--status-fd` + `SIG_CREATED`). Reviewer and request turns receive no signing socket. Private keys, `passphrase_cmd`, and `state/<item-id>.json` never leave `aapp-loop`.
 
 ### Kit Reuse & Local Records (`Item.pm`, `State.pm`)
 - Plan headers (`Base`), §3 task counts/open tasks, and §2/§4 section text are read through the kit's `AAPP::Doc::Plan` / `AAPP::Doc::Head` rather than custom regexes.
 - `json` output from `aapp` is decoded with `JSON::PP->new->decode` (not `decode_json`) because `Runner.pm` already decodes stdout into Perl characters.
-- All loop records live outside the repository under `<log-root>/<repo-id>/` (`events.jsonl`, `state/<item-id>.json`, `turns/<id>-r<round>-<role>-t<try>.log`). Default `<log-root>` is `/var/log/aapp-loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop` (falling back to `$HOME/.local/state/aapp/loop`), overridable via `[logs].dir`. Issue notes and passphrases are never written to `events.jsonl`.
+- All loop records live outside the repository under `<log-root>/<repo-id>/` (`events.jsonl`, `state/<item-id>.json`, `turns/<id>-r<round>-<role>-t<try>.log`). Default `<log-root>` is `/var/log/aapp/loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop` (falling back to `$HOME/.local/state/aapp/loop`), overridable via `[logs].dir`. Issue notes and passphrases are never written to `events.jsonl`.
 - Configuration merges up to three layers key-by-key in order: `<sys_conf_dir>/loop.conf` → `<sys_conf_dir>/loop/<repo-id>/loop.conf` → explicit CLI `config <path>`. `[commands].allow` replaces lower layers; `[commands].allow_extra` appends.
 
 ### Limits & Stop Rules

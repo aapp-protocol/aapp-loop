@@ -8,6 +8,38 @@ Part of the AAPP tooling; it needs the kit (`aapp`) and core Perl 5.26+. For int
 
 `aapp-loop` reviews code written for a plan already `🔷 Frozen` or a queued issue. It never reviews, writes, or changes a design; design review happens before freeze in the plan's RFC (`aapp review draft`).
 
+## Installation
+
+Install the system AAPP kit first (`sudo aapp install`), then fetch, verify, and extract the `aapp-loop` release tarball as an unprivileged user before running the local installer:
+
+```sh
+curl -fsSLO https://example.invalid/aapp-loop-<version>.tar.gz
+curl -fsSLO https://example.invalid/aapp-loop-<version>.tar.gz.sha256
+sha256sum -c aapp-loop-<version>.tar.gz.sha256
+tar -xzf aapp-loop-<version>.tar.gz
+cd aapp-loop-<version>
+```
+
+Preview every action without modifying the host, then install:
+
+```text
+scripts/install dry-run
+sudo scripts/install
+```
+
+Bare-token options (default subcommand is `install`):
+
+```text
+scripts/install [install] [prefix <dir>] [sysconf <dir>] [logroot <dir>] [sudoers <path>] [loop_user <name>] [agent_user <name>] [agent_group <name>] [allow-dev-kit] [dry-run]
+scripts/install uninstall [prefix <dir>] [sudoers <path>] [dry-run]
+```
+
+- **Layout:** Installs `root:root` (`0755`/`0644`) into `<prefix>/share/aapp-loop` (default `/usr/local/share/aapp-loop`, honoring `AAPP_SYSTEM_PREFIX`) with a symlink at `<prefix>/bin/aapp-loop`, seeds `<sysconf>/loop.conf` (default `/etc/aapp/loop.conf`, honoring `AAPP_SYS_CONF_DIR`) with `[logs].dir = <logroot>` only when absent, creates `<sysconf>/loop/`, and creates `<logroot>` (default `/var/log/aapp/loop`, mode `0700`, owned by `<loop_user>:<loop_user>`).
+- **Accounts & kit log:** Creates `<agent_group>` (`aapp-loop`), `<loop_user>` (`aapp-loop`), and `<agent_user>` (`aapp-agent`) via `groupadd`/`useradd`/`usermod` on Linux or `/usr/sbin/pw` on FreeBSD, adding both users to `<agent_group>`. When system group `aapp` exists, both users are also added to `aapp` so their kit log entries can append to `/var/log/aapp/kit.log`.
+- **Privilege switch (`sudo` / `doas`):** On hosts using `sudo` (Linux, macOS, or FreeBSD with `sudo`), writes `<sudoers>` (`0440`, `Defaults:<loop_user> !use_pty`, `NOPASSWD: /usr/bin/env, /bin/kill`) and validates it with `visudo -cf` before installing. On FreeBSD/OpenBSD using `doas`, prints the exact `permit nopass` rules for `/usr/local/etc/doas.conf` or `/etc/doas.conf` without modifying existing files.
+- **System kit check:** Refuses if `<prefix>/share/aapp-kit` is missing. Passing `allow-dev-kit` permits a `develop` or home kit **for trials only** (without a system kit install, guarded kit settings still come from `.git/config`).
+- **Safe uninstall:** `sudo scripts/install uninstall` removes `<prefix>/share/aapp-loop`, `<prefix>/bin/aapp-loop` (only if it symlinks into `<prefix>/share/aapp-loop`), and `<sudoers>`, leaving users, configs, and logs intact.
+
 ## Commands
 
 ```text
@@ -54,7 +86,7 @@ Sections:
 - `[limits]`: `max_rounds` (1–2), `max_tries` (1–5), `max_items` (≥ 1), `max_request_turns` (≥ 1, per item), `retry_wait` (seconds, `0` allowed), `min_quota_plan`, `min_quota_issue` (0–100%).
 - `[commands]`: repeatable `allow = <prefix>` (replaces lower layers so per-repo configs can restrict defaults) and `allow_extra = <prefix>` (appends to lower layers). Anything covering `aapp amend approve`, `refuse`, or `decision` is refused at every layer.
 - `[issues]`: `send_notes = false` (by default issue notes stay out of prompts and logs).
-- `[logs]`: optional `dir = <path>` overriding the default log root (default: `/var/log/aapp-loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop`, else `$HOME/.local/state/aapp/loop`). Runtime files live under `<log-root>/<repo-id>/` (`events.jsonl`, `turns/*.log`, and `state/<item-id>.json`).
+- `[logs]`: optional `dir = <path>` overriding the default log root (default: `/var/log/aapp/loop` for UID 0, else `$XDG_STATE_HOME/aapp/loop`, else `$HOME/.local/state/aapp/loop`). Runtime files live under `<log-root>/<repo-id>/` (`events.jsonl`, `turns/*.log`, and `state/<item-id>.json`).
 - `[signing]`: optional unless `commit.gpgsign` is enabled in the target repo.
 - `[vendor.antigravity]` / `[vendor.claude]`: CLI command and model/effort per tier.
 

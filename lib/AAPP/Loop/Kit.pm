@@ -33,6 +33,19 @@ sub find_kit
     my $script_dir = File::Spec->rel2abs( File::Basename::dirname($aapp) );
     return ( 1, $script_dir, undef ) if is_kit($script_dir);
 
+    my $real_bin = Cwd::realpath($aapp);
+    my $real_dir = defined $real_bin ? File::Basename::dirname($real_bin) : undef;
+    return ( 1, $real_dir, undef ) if defined $real_dir && is_kit($real_dir);
+
+    my $sys_prefix = ( defined $ENV{AAPP_SYSTEM_PREFIX} && $ENV{AAPP_SYSTEM_PREFIX} ne '' )
+        ? $ENV{AAPP_SYSTEM_PREFIX}
+        : '/usr/local';
+    my $sys_kit = File::Spec->catdir( $sys_prefix, 'share', 'aapp-kit' );
+    if ( is_kit($sys_kit) ) {
+        my $real = Cwd::realpath($sys_kit);
+        return ( 1, $real, undef ) if defined $real;
+    }
+
     my $data = $ENV{XDG_DATA_HOME};
     if ( !defined $data || $data eq '' ) {
         my $home = $ENV{HOME};
@@ -42,10 +55,6 @@ sub find_kit
         my $real = Cwd::realpath("$data/aapp-kit");
         return ( 1, $real, undef ) if defined $real;
     }
-
-    my $real_bin = Cwd::realpath($aapp);
-    my $real_dir = defined $real_bin ? File::Basename::dirname($real_bin) : undef;
-    return ( 1, $real_dir, undef ) if defined $real_dir && is_kit($real_dir);
 
     return ( 0, undef, "no AAPP kit found for '$aapp'" );
 }
