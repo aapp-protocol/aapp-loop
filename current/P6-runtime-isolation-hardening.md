@@ -98,15 +98,15 @@ Four runtime gaps remain in `aapp-loop` itself:
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: `.git/config` SHA-256 Integrity Check
-- [ ] Task 1.1: Implement `AAPP::Loop::hash_git_config($repo, $worktree)` using core `Digest::SHA` + `lstat` (raw bytes, no `git` invocation, symlink refusal, `config.worktree` / `[include]` support) and wire pre-turn snapshot + post-turn verification into `_run_item` and `_run_request_turn` when `[isolation].agent_user` is configured.
+- [x] Task 1.1: Implement `AAPP::Loop::hash_git_config($repo, $worktree)` using core `Digest::SHA` + `lstat` (raw bytes, no `git` invocation, symlink refusal, `config.worktree` / `[include]` support) and wire pre-turn snapshot + post-turn verification into `_run_item` and `_run_request_turn` when `[isolation].agent_user` is configured.
 
 ### Phase 2: Gate A Test Isolation, Settings Snapshot & Prompt Context
-- [ ] Task 2.1: Update `AAPP::Loop::Item::check_gate_a()` and `lib/AAPP/Loop.pm` to execute `aapp.testCommand` as `<agent_user>` with `isolated_env()` (no signing socket or secrets) when `[isolation].agent_user` is configured.
-- [ ] Task 2.2: Add `AAPP::Loop::_load_kit_settings()` to snapshot all loop and prompt kit settings once at startup in `main()`, and pass `$kit_cfg` to `_run_item()`, `can_land()`, and `implementer_prompt()`.
-- [ ] Task 2.3: Render `### Active Repository Settings (read-only)` in `AAPP::Loop::Item::implementer_prompt()` (covering `testCommand`, `commitMode`, `changelogMode`, `aiAttribution`, `subjectMaxLen`, `changelogMaxLen`, `devBranch`, `requireGpgSigning`, plus `fixMaxFiles`/`fixMaxLines` for issues and `maxEmergencyHotfixes` for plans) and update `templates/loop/implementer.md`.
+- [x] Task 2.1: Update `AAPP::Loop::Item::check_gate_a()` and `lib/AAPP/Loop.pm` to execute `aapp.testCommand` as `<agent_user>` with `isolated_env()` (no signing socket or secrets) when `[isolation].agent_user` is configured.
+- [x] Task 2.2: Add `AAPP::Loop::_load_kit_settings()` to snapshot all loop and prompt kit settings once at startup in `main()`, and pass `$kit_cfg` to `_run_item()`, `can_land()`, and `implementer_prompt()`.
+- [x] Task 2.3: Render `### Active Repository Settings (read-only)` in `AAPP::Loop::Item::implementer_prompt()` (covering `testCommand`, `commitMode`, `changelogMode`, `aiAttribution`, `subjectMaxLen`, `changelogMaxLen`, `devBranch`, `requireGpgSigning`, plus `fixMaxFiles`/`fixMaxLines` for issues and `maxEmergencyHotfixes` for plans) and update `templates/loop/implementer.md`.
 
 ### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Add unit tests in `t/loop.t` covering: `.git/config` SHA-256 mismatch refusal, symlink refusal, `config.worktree`/`[include]` hashing, Gate A `agent_user` test execution without signing secrets, run-start kit settings snapshot immunity to mid-run changes, and `implementer_prompt()` active settings rendering for plans and issues; run `prove -lr t/`.
+- [x] Task 3.1: Add unit tests in `t/loop.t` covering: `.git/config` SHA-256 mismatch refusal, symlink refusal, `config.worktree`/`[include]` hashing, Gate A `agent_user` test execution without signing secrets, run-start kit settings snapshot immunity to mid-run changes, and `implementer_prompt()` active settings rendering for plans and issues; run `prove -lr t/`.
 - [ ] Task 3.2: Update `README.md`, `ARCHITECTURE.md`, and `.agents/CODEMAP.md` to document `.git/config` SHA-256 verification (and `.githooks/` / TOCTOU limits), Gate A `agent_user` test execution, run-start config snapshotting, and the implementer prompt settings section.
 
 ---
