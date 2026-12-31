@@ -223,7 +223,7 @@ subtest 'Config fail-closed errors' => sub {
     like( $err, qr/logs\.dir/, 'error names logs.dir' );
 };
 
-subtest 'repo_id determinism, 3-tier merge, allow_extra, and README template sync' => sub {
+subtest 'repo_id determinism, 3-tier merge, allow_extra, and config doc template sync' => sub {
     my $tmp = tempdir( CLEANUP => 1 );
     my $r1  = "$tmp/a/my-repo";
     my $r2  = "$tmp/b/my-repo";
@@ -334,7 +334,7 @@ CONF
     my $proposed_keep = AAPP::Loop::Config::propose( $cfg, { antigravity => ['test-agy-low'], claude => { sonnet => 'sonnet' } } );
     like( $proposed_keep, qr{\[logs\]\ndir = \Q$tmp/custom-logs\E}, 'propose preserves [logs].dir' );
 
-    # README.md ini example matches templates/loop/loop.conf.example verbatim and passes Config::load
+    # docs/reference/configuration.md ini example matches templates/loop/loop.conf.example verbatim and passes Config::load
     my $tpl_path = AAPP::Loop::Config::template_path();
     open( my $tfh, '<:utf8', $tpl_path ) or die "read $tpl_path: $!";
     my $tpl_text = do { local $/; <$tfh> };
@@ -342,13 +342,14 @@ CONF
     my ( $tok, $tcfg, $terr ) = AAPP::Loop::Config::load( $tpl_path, explicit => 1 );
     ok( $tok, 'templates/loop/loop.conf.example passes Config::load' ) or diag($terr);
 
-    open( my $rfh, '<:utf8', 'README.md' ) or die "read README.md: $!";
-    my $readme = do { local $/; <$rfh> };
+    my $cfg_doc = 'docs/reference/configuration.md';
+    open( my $rfh, '<:utf8', $cfg_doc ) or die "read $cfg_doc: $!";
+    my $doc_text = do { local $/; <$rfh> };
     close($rfh);
-    my ($ini_block) = $readme =~ /```ini\r?\n(.*?)\r?\n```/s;
+    my ($ini_block) = $doc_text =~ /```ini\r?\n(.*?)\r?\n```/s;
     my $norm_tpl = $tpl_text =~ s/\s+\z//r;
     my $norm_ini = ( $ini_block // '' ) =~ s/\s+\z//r;
-    is( $norm_ini, $norm_tpl, 'README.md ini example matches templates/loop/loop.conf.example verbatim' );
+    is( $norm_ini, $norm_tpl, 'configuration.md ini example matches templates/loop/loop.conf.example verbatim' );
 
     # [isolation] validation and propose() preservation
     my $f_iso_ok = write_file( "$tmp/iso-ok.conf", valid_config_text(

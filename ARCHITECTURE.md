@@ -56,7 +56,13 @@
 │   ├── loop_signing.t             # SSH signing and passphrase_cmd tests
 │   ├── loop_vendor.t              # Vendor command-building and output parsing tests
 │   └── os.t                       # Cross-OS detection, paths, sudo/doas & account helper tests
-├── README.md                      # User and operator guide
+├── README.md                      # Concise landing page and quick start
+├── docs/
+│   ├── guides/
+│   │   └── manual.md              # Full operator manual
+│   └── reference/
+│       ├── configuration.md       # loop.conf layers, sections, and template example
+│       └── logging.md             # Per-turn logs, events.jsonl schema, and monitoring
 ├── CHANGELOG.md                   # Public release notes & keep-a-changelog ledger
 ├── ARCHITECTURE.md                # High-level architecture and invariants
 ├── .plans/                        # Isolated planning worktree (mounted on orphan branch)
