@@ -98,9 +98,10 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-* [ ] **Question 1:** What should replace the placeholder release download URL (`https://example.invalid/aapp-loop-<version>.tar.gz`) in the installation instructions — a real release URL, or keep it clearly marked as a placeholder until the first release is published?
+* [x] **Question 1:** What should replace the placeholder release download URL (`https://example.invalid/aapp-loop-<version>.tar.gz`) in the installation instructions — a real release URL, or keep it clearly marked as a placeholder until the first release is published? — **Decision:** Keep it clearly marked as a placeholder until the first release is published.
 
 ---
 
 ## 📦 6. Change Log & Refinement History
 * **2026-12-31:** Drafted P-7 to separate `README.md` from the full human manual using `docs/guides/` and `docs/reference/`.
+* **2026-12-31:** Answered Q1: keep the release download URL clearly marked as a placeholder until the first release is published.
