@@ -37,4 +37,4 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #7 | `High` | `CORE` | 2026-12-31 | `lib/AAPP/Loop.pm`, `t/loop.t` | aapp-loop models without a loop.conf always fails with 'agy models returned an empty model list': reading cfg isolation autovivifies the undefined config, so the agy command name is undef and exec exits 127 |  | 🟡 `Incubated` |  |
+| #7 | `High` | `CORE` | 2026-12-31 | `lib/AAPP/Loop.pm`, `t/loop.t` | aapp-loop models without a loop.conf always fails with 'agy models returned an empty model list': reading cfg isolation autovivifies the undefined config, so the agy command name is undef and exec exits 127 | [P-9](current/P9-list-models-per-vendor.md) | 🔵 `Planned` |  |
