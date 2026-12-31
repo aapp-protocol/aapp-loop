@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/ (`P-7`)
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `a0ee16b` (develop)
 * **Worktree:** .workspace/P7 (plan/P7-docs-layered-manual)
 * **Commits:** `861f14b`, `066f4c7`
@@ -91,7 +91,7 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 
 ### Phase 3: Verification
 - [x] Task 3.1: Run `prove -lr t/` and confirm all tests pass, including the `configuration.md` template sync check.
-- [ ] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
+- [x] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
 - [x] Task 3.3: Verify `CHANGELOG.md` entry covers the change via `aapp commit` and log any out-of-scope findings with `aapp issue log`.
 
 ---
@@ -123,3 +123,4 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 * **2026-12-31:** Drafted P-7 to separate `README.md` from the full human manual using `docs/guides/` and `docs/reference/`.
 * **2026-12-31:** Answered Q1: keep the release download URL clearly marked as a placeholder until the first release is published.
 * **2026-12-31:** Implemented all tasks in commit `861f14b`; `prove -lr t/` passed (9 files, 75 tests) and all relative markdown links verified.
+* **2026-12-31:** Clarified wording and corrected exit codes, turn-log names, heartbeats and resume-state behaviour in the docs; `prove -lr t/` passed and all relative links re-verified.
