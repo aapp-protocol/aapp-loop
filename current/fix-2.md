@@ -1,11 +1,11 @@
 # 🩹 Issue Fix #2
 * **Target Issue:** #2
 * **Plan ID:** #2
-* **Changelog:** Fixed:
+* **Changelog:** Fixed: scripts/install calls AAPP::Loop::OS::detect() to eliminate the Perl used-only-once warning
 * **Status:** ⚡ In Development
 * **Base:** `56d1a63` (develop)
 * **Worktree:** .workspace/fix-2 (fix/2)
-* **Commits:** none
+* **Commits:** `ecec875`
 <!-- AAPP-PROTOCOL v0.9.0 -->
 
 Temporary mini plan (P-52): deleted by `aapp issue close 2`; the issue row is the record.
