@@ -13,5 +13,4 @@
 ## 📋 Queued
 ### 🔺 Urgent
 ### Normal
-- [ ] #4 -> On FreeBSD (8 KiB Unix socket sendspace), sign-client dies from SIGPIPE when SignProxy rejects an oversized (>64 KiB) frame and closes early; ignore SIGPIPE and read the proxy error response on EPIPE (or check payload size). (queued 2026-12-31)
 ### Low

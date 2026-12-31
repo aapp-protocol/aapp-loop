@@ -37,4 +37,3 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #4 | `High` | `CORE` | 2026-12-31 | `libexec/sign-client`, `lib/AAPP/Loop/SignProxy.pm` | On FreeBSD (8 KiB Unix socket sendspace), sign-client dies from SIGPIPE when SignProxy rejects an oversized (>64 KiB) frame and closes early; ignore SIGPIPE and read the proxy error response on EPIPE (or check payload size). |  | 🟡 `Incubated` |  |
