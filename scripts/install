@@ -201,8 +201,9 @@ sub do_install
             . "without a system kit install, guarded kit settings still come from .git/config)\n";
     }
 
+    my $os = AAPP::Loop::OS::detect();
     print( $dry ? "=== aapp-loop install (dry-run) ===\n" : "=== aapp-loop install ===\n" );
-    print "os: $AAPP::Loop::OS::OS (escalator: $esc_kind at $esc_path)\n";
+    print "os: $os (escalator: $esc_kind at $esc_path)\n";
     print "kit: $kkind ($kpath)\n";
 
     # 3. Group and users.

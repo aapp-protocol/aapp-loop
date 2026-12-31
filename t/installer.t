@@ -137,6 +137,7 @@ subtest 'Dry-run install and uninstall output, env defaults, and non-clobbering 
         { AAPP_SYSTEM_PREFIX => $prefix, AAPP_SYS_CONF_DIR => $sysconf },
     );
     is( $r->{exit_code}, 0, 'dry-run with system kit exits 0' ) or diag( $r->{stderr} );
+    is( $r->{stderr}, '', 'dry-run with system kit emits no warnings on stderr' );
     my $out = $r->{stdout};
     like( $out, qr/kit:\s+system\s+\(\Q$sys_kit\E\)/, 'reports detected system kit' );
     like( $out, qr/root:root.*\Q$prefix\/share\/aapp-loop\E/, 'installs root:root into <prefix>/share/aapp-loop' );

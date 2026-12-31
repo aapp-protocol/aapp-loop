@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Move runtime logs outside the repo and support 3-tier loop.conf lookup (`P-3`)
 
 ### Fixed
+- scripts/install calls AAPP::Loop::OS::detect() to eliminate the Perl used-only-once warning (`#2`)
 - README.md adds a per-repo loop.conf example documenting [commands].allow_extra and partial overrides (`#1`)
 
 ### Deprecated
