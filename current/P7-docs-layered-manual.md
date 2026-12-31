@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/ (`P-7`)
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** 🏁 Implemented
+* **Status:** ⚡ In Development
 * **Base:** `a0ee16b` (develop)
 * **Worktree:** .workspace/P7 (plan/P7-docs-layered-manual)
 * **Commits:** `861f14b`
@@ -91,7 +91,7 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 
 ### Phase 3: Verification
 - [x] Task 3.1: Run `prove -lr t/` and confirm all tests pass, including the `configuration.md` template sync check.
-- [x] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
+- [ ] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
 - [x] Task 3.3: Verify `CHANGELOG.md` entry covers the change via `aapp commit` and log any out-of-scope findings with `aapp issue log`.
 
 ---
