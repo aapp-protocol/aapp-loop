@@ -57,7 +57,7 @@ Configured roles:
 2. **Invalid `loop.conf`:** when a central, per-repo or `config <path>` file is named or present but does not load, the command prints the load error and exits `1`. Only a complete absence of files counts as "no config".
 3. **Each vendor on its own:** `agy models` and `claude auth status` both run, as the agent user when isolation is on. A problem with one is printed to `stderr` and does not stop the other.
 4. **Clear errors:** a non-zero exit names the command and its exit code; `127` reads as "not found or cannot be run". "Empty model list" is kept for a list that really is empty.
-5. **Role status:** `ok` when the model is in the vendor's list; `MISSING` for an `antigravity` model that is not in it; `not checked` for a Claude model given by another name, and for any role whose vendor could not be queried.
+5. **Role status:** `ok` when the model is in the vendor's list; `MISSING` for an `antigravity` model that is not in it; `not checked` for a Claude model given by another name, and for any role whose vendor could not be queried. Without a `loop.conf`, the lines describe the proposed file, under the heading `Proposed roles:`.
 6. **Proposed file:** written only when the `agy` list was read, as today.
 7. **Exit code:** `0` when both vendors answered, otherwise `1`. A run needs both CLIs installed and signed in, whichever vendor the roles use.
 
@@ -92,7 +92,8 @@ Configured roles:
 - [ ] Task 1.3: In `t/loop_vendor.t`, check `model_names()`.
 - [ ] Task 1.4: In `t/loop.t` and `t/loop_config.t`, pass the Claude names to `propose()` as a list, and check the comment lines.
 - [ ] Task 1.5: In `t/loop_config.t`, check that the template loads with no placeholder left, that a proposal without a `loop.conf` keeps its models, and that a default missing from the `agy` list is marked `# MISSING:`.
-- [ ] Task 1.6: Run the new tests and confirm that they fail for the expected reason.
+- [ ] Task 1.6: In `t/live_trial.t`, check the role defaults, that the generated configuration has the template's vendor sections, and that `impl` and `rev` still override the roles.
+- [ ] Task 1.7: Run the new tests and confirm that they fail for the expected reason.
 
 ### Phase 2: Implementation
 - [ ] Task 2.1: Add `model_names()` to the Claude adapter.
@@ -123,6 +124,7 @@ Configured roles:
 - [ ] `t/loop.t` -> Subtest for `cmd_models()`; `propose()` call.
 - [ ] `t/loop_vendor.t` -> Test for `model_names()`.
 - [ ] `t/loop_config.t` -> `propose()` calls, template defaults.
+- [ ] `t/live_trial.t` -> Defaults of the live-trial configuration.
 - [ ] `README.md` -> Supported vendors, quick start.
 - [ ] `docs/guides/manual.md` -> Supported vendors, `models`, troubleshooting.
 - [ ] `docs/reference/configuration.md` -> Accepted vendors, Claude names, default models.
