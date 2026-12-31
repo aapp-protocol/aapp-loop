@@ -44,7 +44,7 @@ claude (claude): signed in
   - haiku
   (or any full model name; claude has no command to list them)
 Configured roles:
-  - implementer (antigravity:gemini-4-neon-low): ok
+  - implementer (antigravity:gemini-helium-medium): ok
   - reviewer (claude:opus): ok
 ```
 
@@ -62,7 +62,7 @@ Configured roles:
 7. **Exit code:** `0` when both vendors answered, otherwise `1`. A run needs both CLIs installed and signed in, whichever vendor the roles use.
 
 ### Default models
-1. `templates/loop/loop.conf.example` is the only owner of the defaults. The code holds no model id, as `.agents/PROJECT.MD` §3 asks. `[vendor.antigravity]` gets `model_low = gemini-4-neon-medium` and `model_high = gemini-4-neon-high`; `[vendor.claude]` keeps `sonnet` and `opus`. The roles stay `antigravity:low` and `claude:high`.
+1. `templates/loop/loop.conf.example` is the only owner of the defaults. The code holds no model id, as `.agents/PROJECT.MD` §3 asks. `[vendor.antigravity]` gets `model_low = gemini-helium-medium` and `model_high = gemini-4-neon-medium`; `[vendor.claude]` keeps `sonnet` and `opus`. The roles stay `antigravity:low` and `claude:high`.
 2. The installer already copies this file to `/etc/aapp/loop.conf`, so a new installation gets the defaults without a change to `scripts/install`.
 3. `scripts/live-trial` takes its `[vendor.*]` sections from the same file, and its roles default to `claude:low` (implementer) and `antigravity:low` (reviewer). Its own copy of the sections and its placeholders go. `impl` and `rev` still override the roles.
 4. If a default model is no longer offered, nothing is substituted: `models` reports `MISSING`, and a run refuses to start and names the model, as today.
@@ -147,3 +147,4 @@ Configured roles:
 ## 📦 6. Change Log & Refinement History
 * **2026-12-31:** Drafted from `#7`. Agreed with the developer: list Claude as well as `agy`, and state in the documents that only these two vendors are implemented so far.
 * **2026-12-31:** Answered Question 1: ship working default models for both vendors, owned by the template and shared with the live trial. Added the template and `scripts/live-trial` to the Target Files.
+* **2026-12-31:** The developer chose the default `agy` models: `gemini-helium-medium` (`low`) and `gemini-4-neon-medium` (`high`).
