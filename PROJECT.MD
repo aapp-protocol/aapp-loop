@@ -39,7 +39,7 @@ Per-module error contracts (which errors or exit codes a module produces) live i
 - **Expectations:** New behaviour gets a test that is seen failing first. Tests use a mock CLI and throwaway repositories with `retry_wait = 0`; none calls a real vendor.
 
 ## 📚 6. Documentation — Where & When
-- **User & operator docs:** `README.md`.
+- **User & operator docs:** `README.md` (landing page), `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`.
 - **Developer reference:** `ARCHITECTURE.md`, `.agents/CODEMAP.md`.
 - **Update when:** a change alters user-facing behaviour, commands or options, configuration, or
   workflows. The plan that makes the change lists the documents in its Target Files.
