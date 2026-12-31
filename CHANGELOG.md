@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Move runtime logs outside the repo and support 3-tier loop.conf lookup (`P-3`)
 
 ### Fixed
+- sign-client and SignProxy ignore SIGPIPE and sign-client reads proxy error responses after EPIPE on small-buffer Unix sockets (`#4`)
 - Runner::wait() and stop() return 128 + signal instead of 0 when a child is terminated by a signal (`#5`)
 - scripts/install reports existing aapp group membership so dry-run and t/installer.t pass on already-installed hosts (`#3`)
 - scripts/install calls AAPP::Loop::OS::detect() to eliminate the Perl used-only-once warning (`#2`)

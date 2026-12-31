@@ -5,6 +5,8 @@ use v5.26;
 
 use IO::Socket::UNIX ();
 
+$SIG{PIPE} = 'IGNORE';
+
 my $sock_path = $ENV{AAPP_LOOP_SIGN_SOCK} // '';
 if ( $sock_path eq '' ) {
     print STDERR "sign-client: AAPP_LOOP_SIGN_SOCK is not set\n";
@@ -61,15 +63,11 @@ sub request_signature
     binmode($sock);
 
     my $req = pack( 'N', length($format) ) . $format . pack( 'N', length($payload) ) . $payload;
-    if ( !_write_all( $sock, $req ) ) {
-        print STDERR "sign-client: failed sending request\n";
-        close($sock);
-        return;
-    }
+    my $wrote_all = _write_all( $sock, $req );
 
     my $hdr = _read_exact( $sock, 6 );
     if ( !defined $hdr ) {
-        print STDERR "sign-client: truncated response header\n";
+        print STDERR( $wrote_all ? "sign-client: truncated response header\n" : "sign-client: failed sending request\n" );
         close($sock);
         return;
     }

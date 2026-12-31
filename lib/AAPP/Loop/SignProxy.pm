@@ -97,6 +97,7 @@ sub start
         my $stop = 0;
         local $SIG{TERM} = sub { $stop = 1 };
         local $SIG{INT}  = sub { $stop = 1 };
+        local $SIG{PIPE} = 'IGNORE';
 
         my $count = 0;
         while ( !$stop ) {
