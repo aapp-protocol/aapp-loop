@@ -398,6 +398,9 @@ sub _ensure_accounts
                 my $cmd = AAPP::Loop::OS::group_add_member_cmd( 'aapp', $u );
                 _run_or_print( $cmd, "add '$u' to group 'aapp' (for /var/log/aapp/kit.log)", $dry );
             }
+            else {
+                print( ( $dry ? '[dry-run] ' : '' ) . "user '$u' already in group 'aapp' (for /var/log/aapp/kit.log)\n" );
+            }
         }
     }
     else {
