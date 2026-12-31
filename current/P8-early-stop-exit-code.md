@@ -9,7 +9,7 @@
 * **Status:** ⚡ In Development
 * **Base:** `e9c41c5` (develop)
 * **Worktree:** .workspace/P8 (plan/P8-early-stop-exit-code)
-* **Commits:** none
+* **Commits:** `a3dc117`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
