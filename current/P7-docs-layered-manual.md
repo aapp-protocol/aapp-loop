@@ -6,7 +6,7 @@
 * **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/ (`P-7`)
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `a0ee16b` (develop)
 * **Worktree:** .workspace/P7 (plan/P7-docs-layered-manual)
 * **Commits:** `861f14b`
@@ -80,19 +80,19 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Create Layered Docs
-- [ ] Task 1.1: Create `docs/guides/manual.md` preserving all detailed operator instructions and fixing the misplaced `models`/exit-code bullets and `Default proposed value: 3` phrasing.
-- [ ] Task 1.2: Create `docs/reference/configuration.md` with the 3-layer merge explanation, section reference, verbatim `templates/loop/loop.conf.example` `ini` block, and per-repo `allow_extra` example.
-- [ ] Task 1.3: Create `docs/reference/logging.md` covering per-turn logs, resume state, `events.jsonl` schema/sample, `config_tamper`, terminal sample, and headless monitoring guidance.
+- [x] Task 1.1: Create `docs/guides/manual.md` preserving all detailed operator instructions and fixing the misplaced `models`/exit-code bullets and `Default proposed value: 3` phrasing.
+- [x] Task 1.2: Create `docs/reference/configuration.md` with the 3-layer merge explanation, section reference, verbatim `templates/loop/loop.conf.example` `ini` block, and per-repo `allow_extra` example.
+- [x] Task 1.3: Create `docs/reference/logging.md` covering per-turn logs, resume state, `events.jsonl` schema/sample, `config_tamper`, terminal sample, and headless monitoring guidance.
 
 ### Phase 2: Slim README & Update References
-- [ ] Task 2.1: Rewrite `README.md` as a concise landing page with overview, quick start, command summary, and links to `docs/` and `ARCHITECTURE.md`.
-- [ ] Task 2.2: Update `t/loop_config.t` so the `templates/loop/loop.conf.example` sync check reads `docs/reference/configuration.md`.
-- [ ] Task 2.3: Update `ARCHITECTURE.md` `§3 Global Structural Mapping` with the new `docs/` structure.
+- [x] Task 2.1: Rewrite `README.md` as a concise landing page with overview, quick start, command summary, and links to `docs/` and `ARCHITECTURE.md`.
+- [x] Task 2.2: Update `t/loop_config.t` so the `templates/loop/loop.conf.example` sync check reads `docs/reference/configuration.md`.
+- [x] Task 2.3: Update `ARCHITECTURE.md` `§3 Global Structural Mapping` with the new `docs/` structure.
 
 ### Phase 3: Verification
-- [ ] Task 3.1: Run `prove -lr t/` and confirm all tests pass, including the `configuration.md` template sync check.
-- [ ] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
-- [ ] Task 3.3: Verify `CHANGELOG.md` entry covers the change via `aapp commit` and log any out-of-scope findings with `aapp issue log`.
+- [x] Task 3.1: Run `prove -lr t/` and confirm all tests pass, including the `configuration.md` template sync check.
+- [x] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
+- [x] Task 3.3: Verify `CHANGELOG.md` entry covers the change via `aapp commit` and log any out-of-scope findings with `aapp issue log`.
 
 ---
 
@@ -122,3 +122,4 @@ This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only d
 * **2026-12-31:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-31:** Drafted P-7 to separate `README.md` from the full human manual using `docs/guides/` and `docs/reference/`.
 * **2026-12-31:** Answered Q1: keep the release download URL clearly marked as a placeholder until the first release is published.
+* **2026-12-31:** Implemented all tasks in commit `861f14b`; `prove -lr t/` passed (9 files, 75 tests) and all relative markdown links verified.
