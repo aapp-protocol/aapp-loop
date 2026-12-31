@@ -133,6 +133,7 @@ CLI args -> Pre-flight -> Collect queue (issues before plans for `all`)
 ### Limits & Stop Rules
 - `max_rounds` (1–2), `max_tries` (1–5), `max_request_turns` (≥ 1, per item, batched per turn, does not consume a round), `max_items` (≥ 1), `min_quota_plan` / `min_quota_issue` (0–100%).
 - Run stops immediately on account error (signed out, quota exhausted, signing failure), Ctrl-C, or two consecutive `failed` items.
+- Low quota or a pause starts no further items and exits `75` (`EX_TEMPFAIL`), with the reason in `run_end`; a pause found at startup also exits `75`. `_run_exit_code()` sets the precedence: signal or tampering, then `1` for a bad item, then `75`, then `0`. Reaching `max_items` stays `0`.
 - With `aapp.planWorktrees = off`, plans stop after one unarchived item; issues stop after one item left open.
 
 ---

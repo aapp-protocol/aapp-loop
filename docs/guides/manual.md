@@ -100,8 +100,9 @@ aapp-loop models              [ config <path> ] [ kit <path> ]
 
 | Exit code | Meaning |
 | :--- | :--- |
-| `0` | No item ended badly. Items left `not started` do not change the exit code, so check the summary to see whether anything ran. |
+| `0` | No item ended badly, and nothing was held back by low quota or a pause. Items beyond `max_items` or `limit <n>` can still be `not started`. |
 | `1` | The run was refused, `.git/config` was tampered with, or an item ended `capped`, `blocked`, `failed`, or `interrupted`. |
+| `75` | Low quota or a paused repository held the run back, and no item ended badly. Run it again later. |
 | `130` | Stopped with Ctrl-C (`SIGINT`). |
 | `143` | Stopped with `SIGTERM`. |
 
@@ -199,7 +200,7 @@ The summary at the end of a run gives each item one outcome, usually with a reas
 | `failed` | The tries ran out, the loop's own checks failed in the last round, or `max_request_turns` was exceeded. | Read the reason and the turn log. |
 | `interrupted` | Stopped by a signal, an account problem (signed out, out of quota), or a changed `.git/config`. | Fix the cause, then run the loop on that item again. |
 | `skipped` | The item could not be started, for example because it is blocked or already in progress, or an earlier issue was left open. | Read the reason. |
-| `not started` | The run reached a limit before this item. | Run the loop again later. |
+| `not started` | The run stopped or reached a limit before this item. | Read the reason, then run the loop again later. |
 
 The loop lands or closes an item itself only if the reviewer left no design notes and the repository allows it:
 
@@ -212,7 +213,7 @@ The loop never removes worktrees itself.
 ### When a Run Stops Early
 
 - **Everything stops** after two `failed` items in a row, or when an item is `interrupted`. Items it had not reached are missing from the summary.
-- **No new items start** once `max_items` (or `limit <n>`) is reached, the remaining quota is below `min_quota_plan` or `min_quota_issue`, the weekly quota is used up, or the repository is paused.
+- **No new items start** once `max_items` (or `limit <n>`) is reached, the remaining quota is below `min_quota_plan` or `min_quota_issue`, the weekly quota is used up, or the repository is paused. Quota and pauses make the run exit with `75`, unless an item ended badly or the run was stopped; reaching the item limit does not change the exit code.
 - **The remaining issues are skipped** when an issue ends as anything but `done` or `skipped`. With `all`, plans still run.
 - **The remaining plans are not started** when `aapp.planWorktrees` is off and a plan ends as anything but `done` or `skipped`.
 
@@ -221,7 +222,7 @@ The loop never removes worktrees itself.
 - **`agy` was denied a command:** without a person to ask, `agy` ends the attempt when it meets a command that is not in `[commands].allow`. The loop tells the implementer what was denied and tries again, up to `max_tries`. If the command is safe, add its exact prefix with `allow` or `allow_extra`. The command is named on stderr and in the turn log.
 - **`max_request_turns` is reached as soon as an item resumes:** old counters were kept from an earlier run. Delete `<log-root>/<repo-id>/state/<item-id>.json`.
 - **You need to stop a run:** press Ctrl-C. The loop stops the running agent (`TERM`, then `KILL`), saves its progress, and exits with `130`. `SIGTERM` does the same but exits with `143`.
-- **The run exits with `0` but did nothing:** look for `not started` in the summary. Low quota and item limits do not change the exit code.
+- **The run exits with `75`:** low quota or a paused repository held it back. The reason is in the summary, or on `stderr` if the repository was already paused at the start. Wait for the quota to reset or run `aapp pause resume`, then run the loop again.
 
 ## Tests
 

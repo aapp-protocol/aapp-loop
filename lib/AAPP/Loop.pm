@@ -22,6 +22,9 @@ use AAPP::Loop::Signing ();
 use AAPP::Loop::State   ();
 use AAPP::Loop::Vendor  ();
 
+# EX_TEMPFAIL: the run was held back by low quota or a pause; running it again later can succeed.
+use constant EXIT_STOPPED_EARLY => 75;
+
 # Usage     : my ($ok, $opts, $err) = AAPP::Loop::parse_args(@argv)
 # Purpose   : Parses bare-token CLI arguments (plans|issues|all|models, ids, limit, rereview, config, kit).
 #             Unknown words are refused.
@@ -82,7 +85,8 @@ sub parse_args
 
 # Usage     : my $exit_code = AAPP::Loop::main(\@argv, base_dir => $dir)
 # Purpose   : Entry dispatcher for aapp-loop commands.
-# Returns   : Exit code 0 (all ok), 1 (refusal or failure), or 130 (Ctrl-C).
+# Returns   : Exit code 0 (no bad item), 1 (refusal, tampering or bad item), 75 (stopped early by
+#             low quota or a pause), 130 (SIGINT), or 143 (SIGTERM).
 sub main
 {
     my ( $argv, %ctx ) = @_;
@@ -116,7 +120,7 @@ sub main
 
     if ( _is_paused($repo) ) {
         print STDERR "aapp-loop: repository is paused; resume before running the loop\n";
-        return 1;
+        return EXIT_STOPPED_EARLY;
     }
 
     # 2. Load 3-tier config (central -> per-repo -> cli).
@@ -261,6 +265,7 @@ sub main
     my $stop_issues       = 0;
     my $stop_plans        = 0;
     my $quota_stopped_reason;
+    my $early_reason;
 
     # Queue processing loop: each iteration enforces limits, pause state and quota
     # before invoking _run_item(). Remaining items after a quota stop or limit are
@@ -325,6 +330,7 @@ sub main
                 tries   => 0,
                 reason  => $reason,
             } );
+            $early_reason = $reason;
             last;
         }
 
@@ -337,6 +343,8 @@ sub main
         );
         if ( !$quota_ok ) {
             $quota_stopped_reason = $quota_reason;
+            $early_reason         = $quota_reason;
+            $state->event( 'item_skip', id => $entry->{id}, reason => $quota_reason );
             $state->record_summary( {
                 id      => $entry->{id},
                 outcome => 'not started',
@@ -421,11 +429,24 @@ sub main
     }
 
     _release_lock($locked);
-    $state->event( 'run_end', exit_code => ( $stop_code ? $stop_code : ( $any_bad ? 1 : 0 ) ) );
+    my $exit_code = _run_exit_code( $stop_code, $any_bad, $early_reason );
+    $state->event( 'run_end', exit_code => $exit_code, ( defined $early_reason ? ( reason => $early_reason ) : () ) );
     print $state->format_summary( config_path => $cfg->{path}, config_sources => $cfg->{sources}, explicit_config => $explicit );
 
-    return $stop_code if $stop_code;
-    return $any_bad ? 1 : 0;
+    return $exit_code;
+}
+
+# Usage     : my $code = _run_exit_code($stop_code, $any_bad, $early_reason)
+# Purpose   : Decides a run's exit code: a signal or tampering first, then a bad item, then an
+#             early stop by quota or pause.
+# Returns   : $stop_code, 1, 75, or 0.
+sub _run_exit_code
+{
+    my ( $stop_code, $any_bad, $early_reason ) = @_;
+    return $stop_code         if $stop_code;
+    return 1                  if $any_bad;
+    return EXIT_STOPPED_EARLY if defined $early_reason;
+    return 0;
 }
 
 # Usage     : my $code = AAPP::Loop::cmd_models($opts, $kit_base)

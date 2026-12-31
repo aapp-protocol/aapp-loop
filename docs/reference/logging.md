@@ -49,7 +49,7 @@ To watch an unattended run, follow `events.jsonl`. The kit's own log (`aapp.logF
 | `signal` | The run was told to stop, by Ctrl-C or `SIGTERM`. |
 | `item_skip` | An item was not run; `reason` says why. |
 | `item_end` | An item finished. `capped`, `blocked`, `failed`, and `interrupted` need attention; see [Outcomes](../guides/manual.md#outcomes). |
-| `run_end` | The run finished. See [Exit Codes](../guides/manual.md#exit-codes). A `0` can also mean that nothing ran: check that there is an `item_start` after the last `run_start`. |
+| `run_end` | The run finished. See [Exit Codes](../guides/manual.md#exit-codes). If low quota or a pause stopped the run early, `reason` says which; the exit code is then `75`, unless an item ended badly or the run was stopped. A repository that is already paused at the start also exits with `75`, but writes no events. |
 
 A long turn can go without new events. Meanwhile, the loop prints a `still running` line to `stderr` about every 10 seconds, for every role. If those lines stop too, check the process. A turn's log file is written only when the turn ends.
 

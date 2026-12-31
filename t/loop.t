@@ -870,4 +870,116 @@ subtest 'Run-start kit settings snapshot and implementer_prompt active settings 
     unlike( $issue_p, qr/`maxEmergencyHotfixes`/,            'issue prompt omits plan-only maxEmergencyHotfixes' );
 };
 
+subtest 'Run exit code: precedence' => sub {
+    my $code = AAPP::Loop->can('_run_exit_code');
+    ok( $code, '_run_exit_code exists' ) or return;
+    is( $code->( 0,   0, undef ),       0,   'clean run exits 0' );
+    is( $code->( 0,   0, 'quota low' ), 75,  'early stop exits 75' );
+    is( $code->( 0,   1, undef ),       1,   'bad item exits 1' );
+    is( $code->( 0,   1, 'quota low' ), 1,   'bad item wins over early stop' );
+    is( $code->( 130, 1, 'quota low' ), 130, 'SIGINT wins over everything' );
+    is( $code->( 143, 0, undef ),       143, 'SIGTERM exits 143' );
+    is( $code->( 1,   0, 'quota low' ), 1,   'tampering wins over early stop' );
+};
+
+subtest 'Queue loop: exit code, run_end reason and item_skip on early stops' => sub {
+    require AAPP::Constants;
+    require AAPP::Paths;
+    my $cwd = Cwd::getcwd();
+
+    # Runs main() on a queue of plans with pre-flight stubbed. quota and paused are the
+    # successive answers of each check (the first paused answer is the startup check).
+    my $run = sub {
+        my (%opt)  = @_;
+        my $repo   = Cwd::realpath( tempdir( CLEANUP => 1 ) );
+        my @quota  = @{ $opt{quota}  // [] };
+        my @paused = @{ $opt{paused} // [] };
+        my %out    = %{ $opt{outcomes} // {} };
+        mkdir("$repo/.plans") or die $!;
+
+        no warnings 'redefine';
+        local *AAPP::Loop::Kit::load_kit          = sub { ( 1, '/nonexistent-kit', undef ) };
+        local *AAPP::Loop::Config::load           = sub {
+            return ( 0, undef, 'no config file found' ) if $opt{no_config};
+            return ( 1, { path => '/tmp/loop.conf', sources => ['/tmp/loop.conf'], limits => { max_items => 5 }, vendors => {}, logs => {}, signing => {} }, undef );
+        };
+        local *AAPP::Loop::_load_kit_settings      = sub { { test_cmd => 'true', plan_worktrees => 'on' } };
+        local *AAPP::Paths::lock_acquire           = sub { ( AAPP::Constants::RETURN_OK(), '' ) };
+        local *AAPP::Paths::lock_release           = sub { 1 };
+        local *AAPP::Loop::_check_models_available = sub { ( 1, undef ) };
+        local *AAPP::Loop::Signing::prepare        = sub { ( 1, {}, undef ) };
+        local *AAPP::Loop::Signing::test_signature = sub { ( 1, undef ) };
+        local *AAPP::Loop::_collect_queue = sub { ( 1, [ map { { type => 'plan', id => $_, named => 0 } } qw(P-1 P-2 P-3) ], undef ) };
+        local *AAPP::Loop::_is_paused     = sub { shift(@paused) // 0 };
+        local *AAPP::Loop::_check_quota   = sub { my $why = shift @quota; defined $why ? ( 0, $why ) : ( 1, undef ) };
+        local *AAPP::Loop::_run_item      = sub {
+            my (%a) = @_;
+            return { id => $a{entry}{id}, outcome => $out{ $a{entry}{id} } // 'done', rounds => 1, tries => 1 };
+        };
+        local @ENV{qw(REPO_ROOT AAPP_REPO_ROOT)} = ( $repo, $repo );
+
+        my ( $stdout, $stderr ) = ( '', '' );
+        my $rc;
+        chdir($repo) or die $!;
+        my $ok = eval {
+            local ( *STDOUT, *STDERR );
+            open( STDOUT, '>:utf8', \$stdout ) or die $!;
+            open( STDERR, '>:utf8', \$stderr ) or die $!;
+            $rc = AAPP::Loop::main( [ 'plans', @{ $opt{args} // [] } ], base_dir => $ROOT );
+            1;
+        };
+        my $err = $@;
+        chdir($cwd) or die $!;
+        die $err if !$ok;
+
+        my $file = AAPP::Loop::State->new( root => $repo )->{events_file};
+        my @events;
+        if ( open( my $fh, '<:raw', $file ) ) {
+            @events = map { JSON::PP::decode_json($_) } <$fh>;
+            close($fh);
+        }
+        my ($end) = grep { $_->{event} eq 'run_end' } @events;
+        my %skip = map { $_->{id} => $_->{reason} } grep { $_->{event} eq 'item_skip' } @events;
+        return { rc => $rc, end => $end, skip => \%skip, events => \@events, stdout => $stdout, stderr => $stderr };
+    };
+
+    my $r = $run->();
+    is( $r->{rc}, 0, 'full run exits 0' );
+    is( $r->{end}{exit_code}, 0, 'full run: run_end agrees' );
+    ok( !exists $r->{end}{reason}, 'full run: run_end has no reason' );
+
+    $r = $run->( quota => ['quota low'] );
+    is( $r->{rc}, 75, 'quota stop before the first item exits 75' );
+    is( $r->{end}{exit_code}, 75, 'quota stop: run_end agrees' );
+    is( $r->{end}{reason}, 'quota low', 'quota stop: run_end names the reason' );
+    is_deeply( $r->{skip}, { map { $_ => 'quota low' } qw(P-1 P-2 P-3) }, 'every item held back by quota has an item_skip' );
+
+    $r = $run->( quota => [ undef, 'quota low' ] );
+    is( $r->{rc}, 75, 'quota stop after a finished item exits 75' );
+    is_deeply( [ sort keys %{ $r->{skip} } ], [qw(P-2 P-3)], 'only the items held back are skipped' );
+
+    $r = $run->( paused => [ 0, 0, 1 ] );
+    is( $r->{rc}, 75, 'pause during the run exits 75' );
+    is( $r->{end}{exit_code}, 75, 'pause: run_end agrees' );
+    is( $r->{end}{reason}, 'repository paused', 'pause: run_end names the reason' );
+
+    $r = $run->( args => [ 'limit', '1' ] );
+    is( $r->{rc}, 0, 'reaching the item limit exits 0' );
+    ok( !exists $r->{end}{reason}, 'item limit: run_end has no reason' );
+    like( $r->{stdout}, qr/P-2\s+not started/, 'item limit: the rest is not started' );
+
+    $r = $run->( outcomes => { 'P-1' => 'failed' }, quota => [ undef, 'quota low' ] );
+    is( $r->{rc}, 1, 'failed item followed by a quota stop exits 1' );
+    is( $r->{end}{exit_code}, 1, 'failed item: run_end agrees' );
+    is( $r->{end}{reason}, 'quota low', 'failed item: run_end still names the early stop' );
+
+    $r = $run->( paused => [1] );
+    is( $r->{rc}, 75, 'repository already paused at startup exits 75' );
+    like( $r->{stderr}, qr/repository is paused/, 'startup pause explains itself on stderr' );
+    is( scalar @{ $r->{events} }, 0, 'startup pause writes no events' );
+
+    $r = $run->( no_config => 1 );
+    is( $r->{rc}, 1, 'another startup refusal still exits 1' );
+};
+
 done_testing();

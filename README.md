@@ -45,8 +45,9 @@ aapp-loop models              [ config <path> ] [ kit <path> ]
 
 | Exit code | Meaning |
 | :--- | :--- |
-| `0` | No item ended badly. Items left `not started` do not change the exit code, so check the summary to see whether anything ran. |
+| `0` | No item ended badly, and nothing was held back by low quota or a pause. Items beyond `max_items` or `limit <n>` can still be `not started`. |
 | `1` | The run was refused, `.git/config` was tampered with, or an item ended `capped`, `blocked`, `failed`, or `interrupted`. |
+| `75` | Low quota or a paused repository held the run back, and no item ended badly. Run it again later. |
 | `130` | Stopped with Ctrl-C (`SIGINT`). |
 | `143` | Stopped with `SIGTERM`. |
 
