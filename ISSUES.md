@@ -37,3 +37,4 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| #2 | `Low` | `CORE` | 2026-12-31 | `scripts/install`, `t/installer.t` | scripts/install emits Perl 'Name "AAPP::Loop::OS::OS" used only once' warning on line 205; replace with AAPP::Loop::OS::detect() and assert clean stderr in t/installer.t. |  | 🟡 `Incubated` |  |
