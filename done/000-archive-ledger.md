@@ -16,3 +16,4 @@ Append-only master ledger of verified, shipped, and archived architecture bluepr
 | 2026-12-30 | `P-5` | [`P5-installer.md`](P5-installer.md) | none | `ed6d64d` | Installer |
 | 2026-12-31 | `P-6` | [`P6-runtime-isolation-hardening.md`](P6-runtime-isolation-hardening.md) | none | `2000291` | Runtime Isolation Hardening |
 | 2026-12-31 | `P-7` | [`P7-docs-layered-manual.md`](P7-docs-layered-manual.md) | None | `e9c41c5` | Docs Layered Manual |
+| 2026-12-31 | `P-8` | [`P8-early-stop-exit-code.md`](P8-early-stop-exit-code.md) | #6 | `2872d63` | Early Stop Exit Code |

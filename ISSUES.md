@@ -37,4 +37,3 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #6 | `Medium` | `CORE` | 2026-12-31 | `lib/AAPP/Loop.pm` | A run exits 0 when queued items are left 'not started' (low quota, item limit, paused repository), so a run that did no work looks successful to callers | [P-8](current/P8-early-stop-exit-code.md) | 🔵 `Planned` |  |
