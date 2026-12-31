@@ -236,9 +236,10 @@ sub wait
     if ( !$h->{done} ) {
         waitpid( $h->{pid}, 0 );
         my $status = $?;
+        my $sig    = $status & 127;
         $h->{raw_status} = $status;
-        $h->{exit_code}  = $status >> 8;
-        $h->{signaled} ||= ( $status & 127 ) ? 1 : 0;
+        $h->{exit_code}  = $sig ? ( 128 + $sig ) : ( $status >> 8 );
+        $h->{signaled} ||= $sig ? 1 : 0;
         $h->{done} = 1;
     }
 
@@ -313,8 +314,9 @@ sub stop
     }
 
     my $status = $?;
+    my $sig    = $status & 127;
     $h->{raw_status} = $status;
-    $h->{exit_code}  = $status >> 8;
+    $h->{exit_code}  = $sig ? ( 128 + $sig ) : ( $status >> 8 );
     $h->{done}       = 1;
     return _result($h);
 }

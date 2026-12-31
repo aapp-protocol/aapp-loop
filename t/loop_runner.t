@@ -145,4 +145,12 @@ subtest 'build_isolated_cmd uses sudo -n -H -u and strict env allowlist' => sub 
     is_deeply( [ @$wrapped[ -2, -1 ] ], [ 'agy', '--no-server' ], 'original command preserved at end' );
 };
 
+subtest 'signal death yields 128 + sig exit_code' => sub {
+    my $res = AAPP::Loop::Runner::run(
+        cmd => [ $^X, '-e', 'kill TERM => $$' ],
+    );
+    is( $res->{signaled}, 1, 'signaled flag set on signal death' );
+    ok( $res->{exit_code} > 128, "exit_code is 128+sig (got $res->{exit_code})" );
+};
+
 done_testing();
