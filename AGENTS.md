@@ -78,6 +78,10 @@ When executing an active plan (`⚡ In Development`), autonomous agents should u
 ### 📜 Worktree Commit & Plan Lifecycle Conventions
 Commits in the `.plans/` worktree are written by the verbs, each with its lifecycle prefix, so `git log` stays a searchable audit trail. Commits you make yourself in the `.agents/` or `.githooks/` worktrees use the last two prefixes:
 
+Two rules for commits in `.plans/`:
+- **They queue by themselves.** A command that says the `.plans index lock` is held is waiting its turn: let it wait. When it is refused at the limit, run it again. Never delete an `index.lock` or an `aapp_*.lock` by hand.
+- **In a git hook of a `.plans` commit**, run `aapp` from `post-commit`, never from `pre-commit` or `commit-msg`: it borrows the committing command's lock and commits at once. A commit made in `pre-commit` makes git refuse the outer commit. Details: `aapp help hooks full`.
+
 | Scope | Prefix | Written by / Example |
 | :--- | :--- | :--- |
 | **Plan Draft** | `plan(draft):` | `aapp plan draft` |
@@ -98,7 +102,7 @@ Enforcement runs at **two moments**, and neither is optional:
 
 | When | What |
 | :--- | :--- |
-| **Write time** | `.githooks/blast-radius-guard` (a `PreToolUse` hook) intercepts structured file-writing tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`). External agent scratchpads and memories (e.g. `~/.claude/`, `~/.gemini/`, `/tmp/`, or configured via `git config aapp.allowPath`) are authorized, while repository edits outside declared Target Files are refused before touching disk. |
+| **Write time** | `.githooks/blast-radius-guard` (a `PreToolUse` hook) intercepts structured file-writing tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`). External agent scratchpads and memories (e.g. `~/.claude/`, `~/.gemini/`, `/tmp/`, or a folder named in `aapp.allowPath`, which a person sets with `aapp config add allowPath <folder>`) are authorized, while repository edits outside declared Target Files are refused before touching disk. |
 | **Commit time** | `.githooks/pre-commit` is the authoritative boundary that refuses to record staged files outside the plan. Because shell executions (`Bash`) carry command strings rather than structured file targets, write-time tool interception cannot safely parse raw shell writes; Layer 2 (`pre-commit`) serves as the strict, inescapable gate for all committed code. |
 
 If a write is refused, **do not work around it** — not with a shell heredoc, not with `sed`, not by disabling the hook. A refusal means the file is outside the plan you were given. Either stay inside the Target Files, or stop and ask the human to add the file to `### 📂 Target Files` first. Both layers also refuse any work on a plan marked `🟥 BLOCKED`.
