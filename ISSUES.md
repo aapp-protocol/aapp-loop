@@ -37,5 +37,4 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #2 | `Low` | `CORE` | 2026-12-31 | `scripts/install`, `t/installer.t` | scripts/install emits Perl 'Name "AAPP::Loop::OS::OS" used only once' warning on line 205; replace with AAPP::Loop::OS::detect() and assert clean stderr in t/installer.t. |  | 🟡 `Incubated` |  |
 | #3 | `Medium` | `CORE` | 2026-12-31 | `scripts/install` | scripts/install prints nothing when loop_user/agent_user are already in group 'aapp', causing t/installer.t subtest 8 to fail on hosts with an existing install; report already-in-group membership. |  | 🟡 `Incubated` |  |
