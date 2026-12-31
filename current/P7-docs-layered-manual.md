@@ -1,9 +1,9 @@
 # 🗺️ Plan P-7: Docs Layered Manual
 * **Created:** 2026-12-31
 * **Last Refined:** 2026-12-31
-* **Target Issue:** #[Issue ID] *(`aapp draft <slug> issue <num>` writes the issue ID here and links this plan in the issue's `Target Plan / Fix` cell — the issue stays open until the fix ships)*
+* **Target Issue:** None
 * **Plan ID:** P-7
-* **Changelog:** Changed: Docs Layered Manual
+* **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/ (`P-7`)
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** 🟣 Under Review
@@ -15,68 +15,92 @@
 ---
 
 ## 1. Context & Architectural Goal
-*Provide a concise summary of WHAT is being built, WHY it is being designed this way, and key technical constraints.*
+`README.md` has grown into a full operator manual covering installation, multi-user isolation, configuration, amendment-request mechanics, signing, live trials, terminal transcripts, and `events.jsonl` schemas. Separating the landing page from the manual keeps `README.md` scannable for newcomers without shrinking any human-facing detail.
+
+This plan mirrors `agent-planning-kit`'s layered `docs/` layout (creating only directories that have content now: `docs/guides/` and `docs/reference/`) and fixes the gaps found in `README.md`:
+- Separate `loop.conf` configuration into its own reference chapter, moving the `templates/loop/loop.conf.example` sync check in `t/loop_config.t` to point at it.
+- Expand logging documentation to explain per-turn logs, resume state files, `events.jsonl`, and headless failure monitoring.
+- Fix misplaced `models` and exit-code notes (move under Commands), replace draft phrasing (`Default proposed value: 3`), add `config_tamper` to the event list, and add a short quick-start flow to `README.md`.
 
 ---
 
 ## 2. Technical Blueprint
-*Detailed technical architecture, interfaces, data models, or algorithms written for both human and agent understanding.*
+1. **`README.md`** (concise landing page):
+   - What `aapp-loop` is, core rule (`Implementation Review Only`), prerequisites (`aapp` kit, Perl 5.26+).
+   - Minimal installation pointer and 3-command quick start (`aapp-loop models`, `aapp-loop issues`, `aapp-loop plans`).
+   - Brief command overview (`plans`, `issues`, `all`, `models`, exit codes) and test command (`prove -lr t/`).
+   - Navigation links to `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
+2. **`docs/guides/manual.md`** (full human/operator manual — no shrinking of existing detail):
+   - Host installation, bare-token installer options, layout, accounts, `sudo`/`doas` rules, system-kit check, safe uninstall.
+   - Commands reference (`plans`, `issues`, `all`, `models`, `rereview`, exit codes — fixing the misplaced bullets from `README.md`).
+   - Live trial helper (`scripts/live-trial` setup, run, clean, `amend` scenario).
+   - How amendment requests work (state that default `max_request_turns` is `3`, removing "proposed" draft phrasing).
+   - Signing keys (`ssh`, `openpgp`, `passphrase_cmd`).
+   - Two-user isolation (`[isolation]`, signing proxy, Gate A isolation, `.git/config` SHA-256 verification, residual limits, kit settings snapshot, readability requirements).
+   - Outcomes and troubleshooting (denied `agy` command, stale `max_request_turns` state, Ctrl-C handling).
+   - Cross-links to `docs/reference/configuration.md` and `docs/reference/logging.md`.
+3. **`docs/reference/configuration.md`** (dedicated configuration chapter):
+   - Three-layer config merge order (central, per-repo `<repo-id>`, explicit CLI `config <path>`), ownership rules, fail-closed behavior.
+   - Section-by-section reference for `[roles]`, `[limits]`, `[commands]` (`allow` vs `allow_extra`, forbidden prefixes), `[issues]`, `[logs]`, `[signing]`, `[isolation]`, `[vendor.antigravity]`, `[vendor.claude]`.
+   - Full `loop.conf` `ini` example synced verbatim with `templates/loop/loop.conf.example`.
+   - Per-repo partial override example showing `[commands].allow_extra`.
+4. **`docs/reference/logging.md`** (expanded logging and headless monitoring reference):
+   - Directory layout under `<log-root>/<repo-id>/` and why records live outside the repository.
+   - Clear explanation of **per-turn logs** (`turns/<id>-r<round>-<role>-t<try>.log`): what each file captures (`stdout` + `stderr` `stream-json` for a single CLI invocation), how `<id>`, `<round>`, `<role>`, and `<try>` map to retries/resumes, and how to inspect a failed or denied turn.
+   - `state/<item-id>.json` lifecycle (resume state, removed only after landing/closing succeeds) and `events.jsonl` schema, exact leading key order, and complete common event types including `config_tamper`.
+   - Practical **headless monitoring** guidance: tailing `events.jsonl` directly (not `aapp.logFile`), detecting stalls/failures/tampering (`turn_end` with `ok:false`, `config_tamper`, `signal`, `item_end` outcomes, `run_end` exit code), and how to trace a bad event straight to its `log_path` turn log.
+   - Terminal output sample and `events.jsonl` sample preserved from current `README.md`.
+5. **`t/loop_config.t`**:
+   - Update the template-sync assertion (currently reading `README.md`) to read `docs/reference/configuration.md` and verify its first `ini` block matches `templates/loop/loop.conf.example` verbatim.
+6. **`ARCHITECTURE.md`**:
+   - Update `§3 Global Structural Mapping` to list `README.md` (concise landing page), `docs/guides/manual.md`, `docs/reference/configuration.md`, and `docs/reference/logging.md`.
 
 ### 🔄 Migration & Compatibility Strategy
-- **Compatibility Mode**: `Clean Break` (Default) | `Backwards Compatible`
+- **Compatibility Mode**: `Clean Break` (Default)
 - **Fallback Inventory**: `None (Clean Break)`
-  *If Backwards Compatible, list every legacy alias, schema shim, or fallback retained, along with its explicit deprecation/retirement date. Unlisted fallbacks are forbidden.*
 
 ---
 
 ## 🔨 3. Implementation Steps & Execution Checklist
-*Phased progression checklist. Mark tasks completed (`[x]`) as you progress so any interrupted or resumed session knows exactly where to pick up. A task given up is closed by a deviation (`aapp amend deviation <id> task <n.m> "<reason>"`, written `[-]`); `aapp done` refuses open tasks.*
 
-### Phase 1: Foundation & Setup
-- [ ] Task 1.1: ...
-- [ ] Task 1.2: ...
+### Phase 1: Create Layered Docs
+- [ ] Task 1.1: Create `docs/guides/manual.md` preserving all detailed operator instructions and fixing the misplaced `models`/exit-code bullets and `Default proposed value: 3` phrasing.
+- [ ] Task 1.2: Create `docs/reference/configuration.md` with the 3-layer merge explanation, section reference, verbatim `templates/loop/loop.conf.example` `ini` block, and per-repo `allow_extra` example.
+- [ ] Task 1.3: Create `docs/reference/logging.md` covering per-turn logs, resume state, `events.jsonl` schema/sample, `config_tamper`, terminal sample, and headless monitoring guidance.
 
-### Phase 2: Core Implementation
-- [ ] Task 2.1: ...
-- [ ] Task 2.2: ...
+### Phase 2: Slim README & Update References
+- [ ] Task 2.1: Rewrite `README.md` as a concise landing page with overview, quick start, command summary, and links to `docs/` and `ARCHITECTURE.md`.
+- [ ] Task 2.2: Update `t/loop_config.t` so the `templates/loop/loop.conf.example` sync check reads `docs/reference/configuration.md`.
+- [ ] Task 2.3: Update `ARCHITECTURE.md` `§3 Global Structural Mapping` with the new `docs/` structure.
 
-### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Run automated test suites and verify edge cases.
-- [ ] Task 3.2: Update user-facing documentation per `.agents/PROJECT.MD` (`MANUAL.md`, `README.md`, or `docs/`) if CLI verbs, configuration, or workflows were introduced or changed.
-- [ ] Task 3.3: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md` if new modules, commands, or interface contracts were introduced.
-- [ ] Task 3.4: Verify `CHANGELOG.md` updates and run syntax/build checks.
-- [ ] Task 3.5: Log every finding outside the Target Files as an issue (`aapp issue log`); none stays in chat only.
-
-*A group's last member adds `### Clean-up`: one task per leftover a member logged, naming its deviation (`P-<n>` DEV-<k>).*
+### Phase 3: Verification
+- [ ] Task 3.1: Run `prove -lr t/` and confirm all tests pass, including the `configuration.md` template sync check.
+- [ ] Task 3.2: Check internal relative links across `README.md`, `docs/guides/manual.md`, `docs/reference/configuration.md`, `docs/reference/logging.md`, and `ARCHITECTURE.md`.
+- [ ] Task 3.3: Verify `CHANGELOG.md` entry covers the change via `aapp commit` and log any out-of-scope findings with `aapp issue log`.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
-*Defines exactly what files may be modified or created. Serves as a strict boundary wall for execution.*
 
 ### 📂 Target Files (Modifications & Additions)
-> **Rule for Execution Agent:** You are strictly forbidden from modifying any files outside of this explicit list without prior human approval.
->
-> **Authoring rule:** the **first** `backticked path` on a line is the target. Everything after it is prose — the pre-commit hook ignores it, so naming another file in a description does *not* grant access to it. To add a second file, give it its own line. (`NEW FILE` and similar markers are skipped, so the path after them is used.)
-- [ ] `src/path/to/file.ext` -> Description of specific modification.
-- [ ] `NEW FILE` -> `src/path/to/new_file.ext` -> Purpose of the new component.
+- [ ] `README.md` -> Slim to concise landing page with quick start and links to `docs/`.
+- [ ] `NEW FILE` -> `docs/guides/manual.md` -> Full human/operator manual preserving all existing detail.
+- [ ] `NEW FILE` -> `docs/reference/configuration.md` -> Dedicated `loop.conf` reference with template-synced `ini` example and per-repo example.
+- [ ] `NEW FILE` -> `docs/reference/logging.md` -> Expanded logging, per-turn logs, and headless monitoring reference.
+- [ ] `t/loop_config.t` -> Point template-sync assertion from `README.md` to `docs/reference/configuration.md`.
+- [ ] `ARCHITECTURE.md` -> Update §3 structural map for the new `docs/` layout.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `src/core/critical_module.ext` -> Core module is frozen; do not refactor.
-- [ ] `src/auth/` -> Authentication flow must remain completely isolated.
+- [ ] `templates/loop/loop.conf.example` -> Source of truth for `loop.conf`; docs match it, not vice versa.
+- [ ] `lib/` -> No code changes; documentation restructure only.
+- [ ] `scripts/` -> No changes to `install` or `live-trial`.
 
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-*Use this section ONLY for genuine, unresolved decisions requiring human input. Write `*(None — design is fully specified)*` only when a plan has no open questions at draft time.*
-*Do NOT invent already-decided questions or answer questions yourself.*
-*Once the developer answers a question, do NOT delete it — check it off and record the decision taken (`* [x] **Question N:** ... — **Decision:** <decision taken>`) so the decision trail stays in the plan.*
-* [ ] **Question 1:** [Describe genuine ambiguity or fork in the road requiring human decision]
+* [ ] **Question 1:** What should replace the placeholder release download URL (`https://example.invalid/aapp-loop-<version>.tar.gz`) in the installation instructions — a real release URL, or keep it clearly marked as a placeholder until the first release is published?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
-*Tracks how the plan evolved across sessions.*
-* **2026-12-31:** Plan initialized from `pickup.md`.
-* **2026-12-31:** Refined blast radius and locked module boundaries.
-
+* **2026-12-31:** Drafted P-7 to separate `README.md` from the full human manual using `docs/guides/` and `docs/reference/`.
