@@ -37,4 +37,3 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #3 | `Medium` | `CORE` | 2026-12-31 | `scripts/install` | scripts/install prints nothing when loop_user/agent_user are already in group 'aapp', causing t/installer.t subtest 8 to fail on hosts with an existing install; report already-in-group membership. |  | 🟡 `Incubated` |  |

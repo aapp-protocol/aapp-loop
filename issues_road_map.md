@@ -13,5 +13,4 @@
 ## 📋 Queued
 ### 🔺 Urgent
 ### Normal
-- [ ] #3 -> scripts/install prints nothing when loop_user/agent_user are already in group 'aapp', causing t/installer.t subtest 8 to fail on hosts with an existing install; report already-in-group membership. (queued 2026-12-31)
 ### Low
