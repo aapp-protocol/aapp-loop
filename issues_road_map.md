@@ -13,4 +13,5 @@
 ## 📋 Queued
 ### 🔺 Urgent
 ### Normal
+- [ ] #2 -> scripts/install emits Perl 'Name "AAPP::Loop::OS::OS" used only once' warning on line 205; replace with AAPP::Loop::OS::detect() and assert clean stderr in t/installer.t. (queued 2026-12-31)
 ### Low
