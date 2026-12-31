@@ -3,7 +3,7 @@
 * **Last Refined:** 2026-12-31
 * **Target Issue:** #6
 * **Plan ID:** P-8
-* **Changelog:** Changed: Early Stop Exit Code
+* **Changelog:** Fixed: A run stopped early by low quota or a pause exits 75 instead of 0, and run_end records the reason
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** 🟣 Under Review
@@ -15,68 +15,97 @@
 ---
 
 ## 1. Context & Architectural Goal
-*Provide a concise summary of WHAT is being built, WHY it is being designed this way, and key technical constraints.*
+When low quota or a pause stops the queue, the items left over are recorded as `not started`, but `main()` works out its exit code only from items that ran. A run that did no work can therefore exit `0`, and a cron job or script cannot tell it from a successful run.
+
+This plan gives "stopped early, try again later" its own exit code, `75` (the conventional `EX_TEMPFAIL`, a temporary failure). Callers can then retry on `75` and alert on `1`.
+
+Not every `not started` item is a problem. The symptom of `#6` also names the item limit, but `max_items` and `limit <n>` are limits the user asked for, so reaching one stays `0`.
 
 ---
 
 ## 2. Technical Blueprint
-*Detailed technical architecture, interfaces, data models, or algorithms written for both human and agent understanding.*
+
+### Exit codes
+
+| Situation | Now | After |
+| :--- | :--- | :--- |
+| Quota below `min_quota_plan` / `min_quota_issue`, or weekly quota used up, before an item starts | `0` | `75` |
+| Repository paused while the queue is running | `0` | `75` |
+| `max_items` or `limit <n>` reached | `0` | `0` |
+| Plans held back because `aapp.planWorktrees` is off and an earlier plan was not archived | set by the earlier plan's outcome | unchanged |
+| An item ended `capped`, `blocked`, `failed` or `interrupted` | `1` | unchanged |
+| `.git/config` tampering, `SIGINT`, `SIGTERM` | `1`, `130`, `143` | unchanged |
+
+**Precedence, highest first:** the stop code (signal or tampering), then `1` for a bad item, then `75`, then `0`. Items that finished before the early stop do not turn `75` into `0`.
+
+### `lib/AAPP/Loop.pm`
+1. A named constant holds `75`.
+2. One helper, `_run_exit_code( $stop_code, $any_bad, $early_reason )`, applies the precedence. `main()` calls it once and uses the result for both the `run_end` event and its return value, which are computed separately today.
+3. The queue loop keeps an early-stop reason. The quota branch and the pause branch set it; the item limit and the `planWorktrees` rule do not.
+4. `run_end` carries `reason` whenever the run stopped early, also when the exit code is `1` or a signal code. Without an early stop the key is absent.
+5. The first item held back by quota gets an `item_skip` event with its reason, like the items after it. Today it appears only in the summary.
+6. The `Returns` header of `main()` lists every exit code: `0`, `1`, `75`, `130`, `143`.
+
+### Documentation
+- `README.md` and `docs/guides/manual.md`: add `75` to the exit-code tables and correct the `0` row. In the manual, also update "When a Run Stops Early", and replace the troubleshooting entry about a run that exits `0` but did nothing.
+- `docs/reference/logging.md`: `run_end` no longer needs the "nothing ran" workaround; describe `75` and `reason`.
+- `ARCHITECTURE.md`: add the early stops and exit code `75` to "Limits & Stop Rules".
+- `.agents/CODEMAP.md`: add the exit codes to the `AAPP::Loop` entry.
 
 ### 🔄 Migration & Compatibility Strategy
-- **Compatibility Mode**: `Clean Break` (Default) | `Backwards Compatible`
+- **Compatibility Mode**: `Clean Break` (Default)
 - **Fallback Inventory**: `None (Clean Break)`
-  *If Backwards Compatible, list every legacy alias, schema shim, or fallback retained, along with its explicit deprecation/retirement date. Unlisted fallbacks are forbidden.*
+- **Effect on callers**: a script that treats any non-zero code as a failure will now report low quota and pauses. That is the purpose of the fix; the changelog entry states it.
 
 ---
 
 ## 🔨 3. Implementation Steps & Execution Checklist
-*Phased progression checklist. Mark tasks completed (`[x]`) as you progress so any interrupted or resumed session knows exactly where to pick up. A task given up is closed by a deviation (`aapp amend deviation <id> task <n.m> "<reason>"`, written `[-]`); `aapp done` refuses open tasks.*
 
-### Phase 1: Foundation & Setup
-- [ ] Task 1.1: ...
-- [ ] Task 1.2: ...
+### Phase 1: Failing Tests First
+- [ ] Task 1.1: In `t/loop.t`, add a subtest for `_run_exit_code` covering each result and the precedence between them.
+- [ ] Task 1.2: In `t/loop.t`, add a subtest that runs `main()` in a throwaway repository with pre-flight, queue, quota, pause and `_run_item` stubbed, and checks the return value against the exit code in `run_end`. Cases: quota stop before the first item; quota stop after a finished item; pause during the run; item limit reached (`0`); a failed item followed by a quota stop (`1`, with `reason`).
+- [ ] Task 1.3: In the same subtest, check that every item held back by quota, the first included, has an `item_skip` event with a reason.
+- [ ] Task 1.4: Run the new tests and confirm that they fail for the expected reason.
 
-### Phase 2: Core Implementation
-- [ ] Task 2.1: ...
-- [ ] Task 2.2: ...
+### Phase 2: Implementation
+- [ ] Task 2.1: Add the constant and `_run_exit_code` to `lib/AAPP/Loop.pm`, and use the helper for `run_end` and the return value.
+- [ ] Task 2.2: Set the early-stop reason in the quota and pause branches, and add it to `run_end`.
+- [ ] Task 2.3: Record `item_skip` for the first item held back by quota.
+- [ ] Task 2.4: Update the `Returns` header of `main()`.
 
-### Phase 3: Verification & Documentation
-- [ ] Task 3.1: Run automated test suites and verify edge cases.
-- [ ] Task 3.2: Update user-facing documentation per `.agents/PROJECT.MD` (`MANUAL.md`, `README.md`, or `docs/`) if CLI verbs, configuration, or workflows were introduced or changed.
-- [ ] Task 3.3: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md` if new modules, commands, or interface contracts were introduced.
-- [ ] Task 3.4: Verify `CHANGELOG.md` updates and run syntax/build checks.
-- [ ] Task 3.5: Log every finding outside the Target Files as an issue (`aapp issue log`); none stays in chat only.
-
-*A group's last member adds `### Clean-up`: one task per leftover a member logged, naming its deviation (`P-<n>` DEV-<k>).*
+### Phase 3: Documentation & Verification
+- [ ] Task 3.1: Update `README.md`, `docs/guides/manual.md` and `docs/reference/logging.md`.
+- [ ] Task 3.2: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
+- [ ] Task 3.3: Run `prove -lr t/` and confirm that all tests pass.
+- [ ] Task 3.4: Check the relative links and anchors in the changed documents.
+- [ ] Task 3.5: Log every finding outside the Target Files with `aapp issue log`.
 
 ---
 
 ## 💥 4. Blast Radius & System Boundaries
-*Defines exactly what files may be modified or created. Serves as a strict boundary wall for execution.*
 
 ### 📂 Target Files (Modifications & Additions)
-> **Rule for Execution Agent:** You are strictly forbidden from modifying any files outside of this explicit list without prior human approval.
->
-> **Authoring rule:** the **first** `backticked path` on a line is the target. Everything after it is prose — the pre-commit hook ignores it, so naming another file in a description does *not* grant access to it. To add a second file, give it its own line. (`NEW FILE` and similar markers are skipped, so the path after them is used.)
-- [ ] `src/path/to/file.ext` -> Description of specific modification.
-- [ ] `NEW FILE` -> `src/path/to/new_file.ext` -> Purpose of the new component.
+- [ ] `lib/AAPP/Loop.pm` -> Exit-code helper, early-stop reason, `run_end` reason, missing `item_skip`.
+- [ ] `t/loop.t` -> New subtests for the helper and for the queue loop.
+- [ ] `README.md` -> Exit-code table.
+- [ ] `docs/guides/manual.md` -> Exit-code table, early stops, troubleshooting.
+- [ ] `docs/reference/logging.md` -> `run_end` description.
+- [ ] `ARCHITECTURE.md` -> Limits and stop rules.
+- [ ] `.agents/CODEMAP.md` -> Exit codes of `AAPP::Loop`.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `src/core/critical_module.ext` -> Core module is frozen; do not refactor.
-- [ ] `src/auth/` -> Authentication flow must remain completely isolated.
+- [ ] `lib/AAPP/Loop/` -> The change stays in the queue loop; config, state, runner and vendor modules are unaffected.
+- [ ] `templates/` -> No new setting and no prompt change.
+- [ ] `scripts/` -> No change to the installer or the live-trial helper.
+
+**Not part of this plan:** a run in which every item is `skipped` still exits `0`, as documented.
 
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-*Use this section ONLY for genuine, unresolved decisions requiring human input. Write `*(None — design is fully specified)*` only when a plan has no open questions at draft time.*
-*Do NOT invent already-decided questions or answer questions yourself.*
-*Once the developer answers a question, do NOT delete it — check it off and record the decision taken (`* [x] **Question N:** ... — **Decision:** <decision taken>`) so the decision trail stays in the plan.*
-* [ ] **Question 1:** [Describe genuine ambiguity or fork in the road requiring human decision]
+* [ ] **Question 1:** If the repository is already paused when `aapp-loop` starts, the run is refused with exit code `1`. Should that stay `1`, like every other refusal, or become `75`, so that a pause always gives the same code whenever it happens?
 
 ---
 
 ## 📦 6. Change Log & Refinement History
-*Tracks how the plan evolved across sessions.*
-* **2026-12-31:** Plan initialized from `pickup.md`.
-* **2026-12-31:** Refined blast radius and locked module boundaries.
-
+* **2026-12-31:** Drafted from `#6`. Decided with the developer: `75` for quota and pause during a run, `0` for the item limit.
