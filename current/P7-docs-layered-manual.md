@@ -9,7 +9,7 @@
 * **Status:** ⚡ In Development
 * **Base:** `a0ee16b` (develop)
 * **Worktree:** .workspace/P7 (plan/P7-docs-layered-manual)
-* **Commits:** `861f14b`
+* **Commits:** `861f14b`, `066f4c7`
 <!-- AAPP-PROTOCOL:START v0.9.0 -->
 <!-- AAPP-INVARIANTS v0.9.0 -->
 > ### ⚡ Critical Execution Invariants (Read Before Writing Code)
