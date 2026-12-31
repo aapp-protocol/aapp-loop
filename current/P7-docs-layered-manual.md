@@ -3,7 +3,7 @@
 * **Last Refined:** 2026-12-31
 * **Target Issue:** None
 * **Plan ID:** P-7
-* **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/ (`P-7`)
+* **Changelog:** Changed: Split README.md into a concise landing page and layered docs under docs/guides/ and docs/reference/
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** ⚡ In Development
