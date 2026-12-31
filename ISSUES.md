@@ -37,4 +37,3 @@
 
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| #1 | `Low` | `CORE` | 2026-12-31 | `README.md` | README.md lacks a per-repo loop.conf example showing how to override central settings and use [commands].allow_extra (only briefly mentioned in a bullet); add a per-project config example after the central example. |  | 🟡 `Incubated` |  |

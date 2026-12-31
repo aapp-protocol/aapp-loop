@@ -13,5 +13,4 @@
 ## 📋 Queued
 ### 🔺 Urgent
 ### Normal
-- [ ] #1 -> README.md lacks a per-repo loop.conf example showing how to override central settings and use [commands].allow_extra (only briefly mentioned in a bullet); add a per-project config example after the central example. (queued 2026-12-31)
 ### Low
