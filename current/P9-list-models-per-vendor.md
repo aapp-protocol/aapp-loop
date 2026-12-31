@@ -3,7 +3,7 @@
 * **Last Refined:** 2026-12-31
 * **Target Issue:** #7
 * **Plan ID:** P-9
-* **Changelog:** Fixed: aapp-loop models works without a loop.conf, lists Claude models as well as agy ones, and names the CLI or config problem
+* **Changelog:** Fixed: aapp-loop models works without a loop.conf, lists Claude as well as agy models, names CLI and config problems, and loop.conf ships with default models
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
 * **Status:** 🟣 Under Review
@@ -22,8 +22,9 @@ The command also falls short when it works:
 - A failing `agy` ends the command before anything about Claude is shown, and its exit code is hidden.
 - An existing but invalid `loop.conf` is ignored without a word.
 - A Claude role is always reported `ok`, whatever its model.
+- `loop.conf` does not work as shipped: Claude has default models, but the `agy` ones are placeholders. The proposed file fills them by position in the `agy` list, which can put a `high` model in `model_low`.
 
-This plan makes `models` report on each vendor separately and truthfully. It also makes the documents say that `agy` and `claude` are the only vendors supported so far, which no document states today.
+This plan makes `models` report on each vendor separately and truthfully, and ships working default models for both vendors, so that a new installation runs without editing `loop.conf`. It also makes the documents say that `agy` and `claude` are the only vendors supported so far, which no document states today.
 
 **Constraint:** the `claude` CLI (checked with 2.1.358) has no command that lists models. It accepts short names for the latest models, or a full model name.
 
@@ -60,13 +61,20 @@ Configured roles:
 6. **Proposed file:** written only when the `agy` list was read, as today.
 7. **Exit code:** `0` when both vendors answered, otherwise `1`. A run needs both CLIs installed and signed in, whichever vendor the roles use.
 
+### Default models
+1. `templates/loop/loop.conf.example` is the only owner of the defaults. The code holds no model id, as `.agents/PROJECT.MD` §3 asks. `[vendor.antigravity]` gets `model_low = gemini-4-neon-medium` and `model_high = gemini-4-neon-high`; `[vendor.claude]` keeps `sonnet` and `opus`. The roles stay `antigravity:low` and `claude:high`.
+2. The installer already copies this file to `/etc/aapp/loop.conf`, so a new installation gets the defaults without a change to `scripts/install`.
+3. `scripts/live-trial` takes its `[vendor.*]` sections from the same file, and its roles default to `claude:low` (implementer) and `antigravity:low` (reviewer). Its own copy of the sections and its placeholders go. `impl` and `rev` still override the roles.
+4. If a default model is no longer offered, nothing is substituted: `models` reports `MISSING`, and a run refuses to start and names the model, as today.
+
 ### `propose()` in `lib/AAPP/Loop/Config.pm`
-The Claude names arrive as a list like the `agy` ones, so the comments read `# available: opus`.
+1. The Claude names arrive as a list like the `agy` ones, so the comments read `# available: opus`.
+2. Without a `loop.conf`, the proposal keeps the defaults of the template and no longer picks models by their position. A default that `agy` does not offer gets a `# MISSING:` comment, as in a proposal made from an existing file.
 
 ### Documentation
-- `README.md`: the prerequisites state that `agy` (Antigravity) and `claude` (Claude Code) are the only vendors supported so far, and that both must be installed and signed in. The quick start matches the new behaviour.
+- `README.md`: the prerequisites state that `agy` (Antigravity) and `claude` (Claude Code) are the only vendors supported so far, and that both must be installed and signed in. The quick start becomes: install, check with `aapp-loop models`, run. Editing `loop.conf` is described as optional, for choosing other models.
 - `docs/guides/manual.md`: the same statement under Installation; the `models` entry describes the per-vendor output and the three role states; a troubleshooting entry covers a vendor that cannot be queried.
-- `docs/reference/configuration.md`: `[roles]` and `[vendor.*]` name the two accepted vendors, and say that any other name is refused. Claude's short names are listed, and that a full model name also works.
+- `docs/reference/configuration.md`: `[roles]` and `[vendor.*]` name the two accepted vendors, and say that any other name is refused. It lists Claude's short names, says that a full model name also works, and names the default models. The full example stays identical to the template.
 - `ARCHITECTURE.md`: the Agents line says that these two adapters are the only ones implemented.
 - `.agents/CODEMAP.md`: `model_names` on the Claude adapter.
 
@@ -83,20 +91,24 @@ The Claude names arrive as a list like the `agy` ones, so the comments read `# a
 - [ ] Task 1.2: In the same subtest, check the role states `ok`, `MISSING` and `not checked`.
 - [ ] Task 1.3: In `t/loop_vendor.t`, check `model_names()`.
 - [ ] Task 1.4: In `t/loop.t` and `t/loop_config.t`, pass the Claude names to `propose()` as a list, and check the comment lines.
-- [ ] Task 1.5: Run the new tests and confirm that they fail for the expected reason.
+- [ ] Task 1.5: In `t/loop_config.t`, check that the template loads with no placeholder left, that a proposal without a `loop.conf` keeps its models, and that a default missing from the `agy` list is marked `# MISSING:`.
+- [ ] Task 1.6: Run the new tests and confirm that they fail for the expected reason.
 
 ### Phase 2: Implementation
 - [ ] Task 2.1: Add `model_names()` to the Claude adapter.
 - [ ] Task 2.2: Rework `cmd_models()` as described in §2.
-- [ ] Task 2.3: Take the Claude names as a list in `propose()`.
+- [ ] Task 2.3: Put the default models in `templates/loop/loop.conf.example`.
+- [ ] Task 2.4: Change `propose()` as described in §2.
+- [ ] Task 2.5: Make `scripts/live-trial` use the template's vendor sections and working role defaults.
 
 ### Phase 3: Documentation & Verification
 - [ ] Task 3.1: Update `README.md`, `docs/guides/manual.md` and `docs/reference/configuration.md`.
 - [ ] Task 3.2: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
 - [ ] Task 3.3: Run `prove -lr t/` and confirm that all tests pass.
-- [ ] Task 3.4: Follow the README quick start for real up to the proposed file: run `./aapp-loop models` without a `loop.conf` against the installed `agy` and `claude`.
-- [ ] Task 3.5: Check the relative links and anchors in the changed documents.
-- [ ] Task 3.6: Log every finding outside the Target Files with `aapp issue log`.
+- [ ] Task 3.4: Follow the README quick start for real up to the proposed file: run `./aapp-loop models` without a `loop.conf` against the installed `agy` and `claude`. Both roles must show `ok`.
+- [ ] Task 3.5: Run `scripts/live-trial setup` in a temporary directory, check with `aapp-loop models` that its configuration loads and both roles show `ok`, then remove it with `clean`.
+- [ ] Task 3.6: Check the relative links and anchors in the changed documents.
+- [ ] Task 3.7: Log every finding outside the Target Files with `aapp issue log`.
 
 ---
 
@@ -105,29 +117,31 @@ The Claude names arrive as a list like the `agy` ones, so the comments read `# a
 ### 📂 Target Files (Modifications & Additions)
 - [ ] `lib/AAPP/Loop.pm` -> `cmd_models()`.
 - [ ] `lib/AAPP/Loop/Vendor/Claude.pm` -> `model_names()`.
-- [ ] `lib/AAPP/Loop/Config.pm` -> Claude names as a list in `propose()`.
+- [ ] `lib/AAPP/Loop/Config.pm` -> Claude names as a list and template defaults in `propose()`.
+- [ ] `templates/loop/loop.conf.example` -> Default `agy` models.
+- [ ] `scripts/live-trial` -> Vendor sections from the template, role defaults.
 - [ ] `t/loop.t` -> Subtest for `cmd_models()`; `propose()` call.
 - [ ] `t/loop_vendor.t` -> Test for `model_names()`.
-- [ ] `t/loop_config.t` -> `propose()` calls.
+- [ ] `t/loop_config.t` -> `propose()` calls, template defaults.
 - [ ] `README.md` -> Supported vendors, quick start.
 - [ ] `docs/guides/manual.md` -> Supported vendors, `models`, troubleshooting.
-- [ ] `docs/reference/configuration.md` -> Accepted vendors and Claude names.
+- [ ] `docs/reference/configuration.md` -> Accepted vendors, Claude names, default models.
 - [ ] `ARCHITECTURE.md` -> Implemented adapters.
 - [ ] `.agents/CODEMAP.md` -> Claude adapter entry.
 
 ### 🛑 Out of Bounds (Do Not Touch)
-- [ ] `templates/loop/loop.conf.example` -> The settings do not change.
 - [ ] `lib/AAPP/Loop/Vendor/Antigravity.pm` -> Its parser is correct.
-- [ ] `scripts/` -> No change to the installer or the live-trial helper.
+- [ ] `scripts/install` -> It already copies the template.
 
 **Not part of this plan:** new vendors, and letting a run start with only one of the two CLIs.
 
 ---
 
 ## ❓ 5. Open Questions (Optional / Gate)
-* [ ] **Question 1:** Without a `loop.conf`, the proposed file fills in the first `agy` model as `model_low` and the last as `model_high`. With the current list that gives `gemini-4-neon-high` for low and `claude-sonnet-5-5-high` for high, chosen only by their position. Should the proposal keep the `<id from: aapp-loop models>` placeholders instead, so that a person chooses (as the documents already say, and as `.agents/PROJECT.MD` §3 asks: no default model in the code), or keep the automatic choice?
+* [x] **Question 1:** Should `loop.conf` leave the `agy` models as placeholders for a person to fill in, or come with defaults? — **Decision:** Defaults. Both vendors are supported, so the project should run out of the box, as Claude's settings already do.
 
 ---
 
 ## 📦 6. Change Log & Refinement History
 * **2026-12-31:** Drafted from `#7`. Agreed with the developer: list Claude as well as `agy`, and state in the documents that only these two vendors are implemented so far.
+* **2026-12-31:** Answered Question 1: ship working default models for both vendors, owned by the template and shared with the live trial. Added the template and `scripts/live-trial` to the Target Files.
