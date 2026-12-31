@@ -689,4 +689,185 @@ subtest 'Isolation settings file mode and cleanup (P-4)' => sub {
     ok( !-e $sfile && !-d $sdir, '_cleanup_settings removes both file and temp dir' );
 };
 
+subtest '.git/config SHA-256 check, symlinks, includes, and config.worktree (P-6)' => sub {
+    my $tmp  = tempdir( CLEANUP => 1 );
+    my $repo = "$tmp/repo";
+    mkdir($repo) or die $!;
+    system( 'git', 'init', '-q', '-b', 'develop', $repo ) == 0 or die;
+
+    # 1. Baseline hash succeeds and is deterministic.
+    my ( $ok1, $h1, $e1 ) = AAPP::Loop::hash_git_config($repo);
+    ok( $ok1, 'hash_git_config succeeds on clean repo' ) or diag($e1);
+    like( $h1, qr/\A[0-9a-f]{64}\z/, 'returns 64-hex SHA-256 digest' );
+
+    # 2. Tampering .git/config changes digest and _verify_git_config logs config_tamper.
+    open( my $cfh, '>>:raw', "$repo/.git/config" ) or die $!;
+    print {$cfh} "\n[core]\n\tfsmonitor = /tmp/evil\n";
+    close($cfh);
+    my ( $ok2, $h2 ) = AAPP::Loop::hash_git_config($repo);
+    ok( $ok2 && $h2 ne $h1, 'modifying .git/config changes digest' );
+
+    my $st = AAPP::Loop::State->new( root => $repo );
+    my $stderr_buf = '';
+    {
+        local *STDERR;
+        open( STDERR, '>', \$stderr_buf ) or die $!;
+        my ( $vok, $verr ) = AAPP::Loop::_verify_git_config( $repo, $repo, $h1, $st, 'P-6', 'implementer' );
+        ok( !$vok, '_verify_git_config fails on digest mismatch' );
+        like( $verr, qr/\.git\/config changed/, 'mismatch reason mentions .git/config' );
+    }
+    like( $stderr_buf, qr/aapp-loop: \.git\/config changed during agent turn; stopping run/, 'stderr reports config tamper' );
+    open( my $efh, '<:utf8', $st->{events_file} ) or die $!;
+    my $ev_raw = do { local $/; <$efh> };
+    close($efh);
+    like( $ev_raw, qr/"event":"config_tamper"/, 'events.jsonl records config_tamper event' );
+
+    # 3. [include] file is hashed into digest.
+    my $inc = "$tmp/extra.gitconfig";
+    open( my $ifh, '>:raw', $inc ) or die $!;
+    print {$ifh} "[user]\n\tname = One\n";
+    close($ifh);
+    open( my $cfh2, '>>:raw', "$repo/.git/config" ) or die $!;
+    print {$cfh2} "\n[include]\n\tpath = $inc\n";
+    close($cfh2);
+    my ( $ok_inc1, $h_inc1, $e_inc1 ) = AAPP::Loop::hash_git_config($repo);
+    ok( $ok_inc1, 'hash_git_config hashes [include] target' ) or diag($e_inc1);
+    open( my $ifh2, '>:raw', $inc ) or die $!;
+    print {$ifh2} "[user]\n\tname = Two\n";
+    close($ifh2);
+    my ( $ok_inc2, $h_inc2 ) = AAPP::Loop::hash_git_config($repo);
+    ok( $ok_inc2 && $h_inc2 ne $h_inc1, 'changing [include] file changes digest' );
+
+    # 4. extensions.worktreeConfig hashes config.worktree.
+    open( my $cfh3, '>>:raw', "$repo/.git/config" ) or die $!;
+    print {$cfh3} "\n[extensions]\n\tworktreeConfig = true\n";
+    close($cfh3);
+    my ( $ok_wt0, $h_wt0 ) = AAPP::Loop::hash_git_config( $repo, $repo );
+    ok( $ok_wt0, 'hash_git_config succeeds when worktreeConfig enabled and config.worktree absent' );
+    open( my $wfh, '>:raw', "$repo/.git/config.worktree" ) or die $!;
+    print {$wfh} "[core]\n\tsparseCheckout = true\n";
+    close($wfh);
+    my ( $ok_wt1, $h_wt1 ) = AAPP::Loop::hash_git_config( $repo, $repo );
+    ok( $ok_wt1 && $h_wt1 ne $h_wt0, 'creating config.worktree changes digest' );
+
+    # 5. Symlink refusal on .git/config.
+    my $srepo = "$tmp/symrepo";
+    mkdir($srepo) or die $!;
+    system( 'git', 'init', '-q', '-b', 'develop', $srepo ) == 0 or die;
+    rename( "$srepo/.git/config", "$tmp/real-config" ) or die $!;
+    symlink( "$tmp/real-config", "$srepo/.git/config" ) or die $!;
+    my ( $ok_sym, undef, $e_sym ) = AAPP::Loop::hash_git_config($srepo);
+    ok( !$ok_sym, 'refuses symlink .git/config' );
+    like( $e_sym, qr/symlink/i, 'symlink refusal diagnostic mentions symlink' );
+};
+
+subtest 'Gate A runs tests as agent_user without signing secrets (P-6)' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    system( 'git', 'init', '-q', '-b', 'develop', $tmp ) == 0 or die;
+
+    my @calls;
+    my $orig_run = \&AAPP::Loop::Runner::run;
+    no warnings 'redefine';
+    local *AAPP::Loop::Runner::run = sub {
+        my (%opt) = @_;
+        push @calls, \%opt;
+        return { exit_code => 0, stdout => '', stderr => '' };
+    };
+
+    my $iso_env = { AAPP_LIB => '/usr/local/share/aapp-kit/lib', %{ AAPP::Loop::Signing::isolated_env() } };
+    my $ga = AAPP::Loop::Item::check_gate_a(
+        worktree   => $tmp,
+        is_issue   => 1,
+        test_cmd   => 'prove -lr t/',
+        commit     => 'abcdef1234567',
+        agent_user => 'aapp-agent',
+        test_env   => $iso_env,
+    );
+    ok( $ga->{ok}, 'Gate A passes with mocked runner' ) or diag( join '; ', @{ $ga->{reasons} } );
+    my ($test_call) = grep { ref $_->{cmd} eq 'ARRAY' && $_->{cmd}[0] eq 'sh' } @calls;
+    ok( $test_call, 'captured Gate A test invocation' );
+    is( $test_call->{agent_user}, 'aapp-agent', 'Gate A passes agent_user to Runner::run' );
+    ok( ref $test_call->{env} eq 'HASH', 'Gate A passes test_env' );
+    ok( !defined $test_call->{env}{AAPP_LOOP_SIGN_SOCK},      'Gate A test env has no signing socket' );
+    ok( !defined $test_call->{env}{AAPP_LOOP_PASSPHRASE_CMD}, 'Gate A test env has no passphrase cmd' );
+
+    # Single-user mode omits agent_user.
+    @calls = ();
+    my $ga2 = AAPP::Loop::Item::check_gate_a(
+        worktree => $tmp,
+        is_issue => 1,
+        test_cmd => 'prove -lr t/',
+        commit   => 'abcdef1234567',
+    );
+    ok( $ga2->{ok}, 'Gate A passes in single-user mode' );
+    my ($tc2) = grep { ref $_->{cmd} eq 'ARRAY' && $_->{cmd}[0] eq 'sh' } @calls;
+    ok( !defined $tc2->{agent_user}, 'single-user Gate A does not set agent_user' );
+};
+
+subtest 'Run-start kit settings snapshot and implementer_prompt active settings (P-6)' => sub {
+    my $tmp = tempdir( CLEANUP => 1 );
+    system( 'git', 'init', '-q', '-b', 'develop', $tmp ) == 0 or die;
+    system( 'git', '-C', $tmp, 'config', 'aapp.testCommand', 'prove -lr t/' ) == 0 or die;
+    system( 'git', '-C', $tmp, 'config', 'aapp.integrate',   'manual' )       == 0 or die;
+    system( 'git', '-C', $tmp, 'config', 'aapp.commitMode',  'atomic' )       == 0 or die;
+
+    my $prev_cwd = Cwd::getcwd();
+    chdir($tmp) or die $!;
+    local $ENV{REPO_ROOT}         = $tmp;
+    local $ENV{AAPP_REPO_ROOT}    = $tmp;
+    local $ENV{AAPP_SYS_CONF_DIR} = "$tmp/no-sysconf";
+    require AAPP::Config;
+    AAPP::Config::reset();
+    my $snap = AAPP::Loop::_load_kit_settings();
+    is( $snap->{test_cmd},    'prove -lr t/', 'snapshot captures aapp.testCommand' );
+    is( $snap->{integrate},   'manual',       'snapshot captures aapp.integrate' );
+    is( $snap->{commit_mode}, 'atomic',       'snapshot captures aapp.commitMode' );
+
+    # Mid-run git config mutation does not affect already-captured snapshot.
+    system( 'git', '-C', $tmp, 'config', 'aapp.integrate', 'squash' ) == 0 or die;
+    AAPP::Config::reset();
+    is( $snap->{integrate}, 'manual', 'snapshot remains immune to mid-run .git/config changes' );
+    chdir($prev_cwd) or die $!;
+    AAPP::Config::reset();
+
+    my $kit_settings = {
+        test_cmd               => 'prove -lr t/',
+        commit_mode            => 'atomic',
+        changelog_mode         => 'plan',
+        ai_attribution         => 'none',
+        subject_max_len        => 72,
+        changelog_max_len      => 300,
+        dev_branch             => 'develop',
+        require_gpg_signing    => 'true',
+        fix_max_files          => 3,
+        fix_max_lines          => '0',
+        max_emergency_hotfixes => 2,
+    };
+
+    my $tpl_dir = File::Spec->catdir( Cwd::realpath( File::Basename::dirname( File::Basename::dirname($0) ) ), 'templates', 'loop' );
+    my $plan_p  = AAPP::Loop::Item::implementer_prompt(
+        templates_dir => $tpl_dir,
+        is_issue      => 0,
+        id            => 'P-6',
+        round         => 1,
+        kit_settings  => $kit_settings,
+    );
+    like( $plan_p, qr/### Active Repository Settings \(read-only\)/, 'plan prompt includes Active Repository Settings header' );
+    like( $plan_p, qr/`testCommand`: `prove -lr t\/`/,              'plan prompt includes testCommand' );
+    like( $plan_p, qr/`commitMode`: `atomic`/,                      'plan prompt includes commitMode' );
+    like( $plan_p, qr/`maxEmergencyHotfixes`: `2`/,                 'plan prompt includes maxEmergencyHotfixes' );
+    unlike( $plan_p, qr/`fixMaxFiles`/,                             'plan prompt omits issue-only fixMaxFiles' );
+
+    my $issue_p = AAPP::Loop::Item::implementer_prompt(
+        templates_dir => $tpl_dir,
+        is_issue      => 1,
+        id            => '#42',
+        round         => 1,
+        kit_settings  => $kit_settings,
+    );
+    like( $issue_p, qr/`fixMaxFiles`: `3`/,                  'issue prompt includes fixMaxFiles' );
+    like( $issue_p, qr/`fixMaxLines`: `0` \(0 = disabled\)/, 'issue prompt includes fixMaxLines with 0 = disabled note' );
+    unlike( $issue_p, qr/`maxEmergencyHotfixes`/,            'issue prompt omits plan-only maxEmergencyHotfixes' );
+};
+
 done_testing();

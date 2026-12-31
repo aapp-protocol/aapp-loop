@@ -6,6 +6,7 @@ use utf8;
 use v5.26;
 
 use Cwd            ();
+use Digest::SHA    ();
 use File::Basename ();
 use File::Path     ();
 use File::Spec     ();
@@ -156,9 +157,9 @@ sub main
         }
     }
 
-    # 3. aapp.testCommand must be set (read via kit AAPP::Config::get so main.conf applies, F54).
-    require AAPP::Config;
-    my $test_cmd = AAPP::Config::get('aapp.testCommand');
+    # 3. Snapshot all kit settings once at startup (reads main.conf on system installs, P-6).
+    my $kit_cfg  = _load_kit_settings();
+    my $test_cmd = $kit_cfg->{test_cmd};
     if ( !defined $test_cmd || $test_cmd eq '' ) {
         print STDERR "aapp-loop: git config aapp.testCommand must be set before starting\n";
         return 1;
@@ -235,9 +236,10 @@ sub main
         AAPP::Loop::Item::clean_closed_issue_findings( $repo, \@open_nums );
     }
 
-    my $plan_worktrees = lc( AAPP::Config::get('aapp.planWorktrees') // 'off' );
+    my $plan_worktrees = $kit_cfg->{plan_worktrees} // 'off';
     my $max_items      = $opts->{limit} // $cfg->{limits}{max_items};
     my $stop_code      = 0;
+    my $tamper_stopped = 0;
     my $active_handle;
     my $active_proxy;
     my %quota_cache;
@@ -368,6 +370,7 @@ sub main
             repo        => $repo,
             entry       => $entry,
             cfg         => $cfg,
+            kit_cfg     => $kit_cfg,
             state       => $state,
             sign_env    => $sign_env,
             test_cmd    => $test_cmd,
@@ -378,7 +381,8 @@ sub main
             kit_base    => $kit_base,
             set_handle  => sub { $active_handle = shift },
             set_proxy   => sub { $active_proxy  = shift },
-            is_stopped  => sub { $stop_code },
+            is_stopped  => sub { $stop_code || $tamper_stopped },
+            on_tamper   => sub { $tamper_stopped = 1; $stop_code ||= 1 },
         );
         $active_handle = undef;
         $state->record_summary($summary);
@@ -544,9 +548,10 @@ sub _run_item
     my $repo        = $opt{repo};
     my $entry       = $opt{entry};
     my $cfg         = $opt{cfg};
+    my $kit_cfg     = $opt{kit_cfg} // {};
     my $state       = $opt{state};
     my $sign_env    = $opt{sign_env};
-    my $test_cmd    = $opt{test_cmd};
+    my $test_cmd    = $kit_cfg->{test_cmd} // $opt{test_cmd};
     my $tpl_dir     = $opt{tpl_dir};
     my $quota_cache = $opt{quota_cache} // {};
     my $is_issue    = $entry->{type} eq 'issue' ? 1 : 0;
@@ -733,6 +738,7 @@ sub _run_item
                 notes         => $issue_notes,
                 send_notes    => $cfg->{issues}{send_notes},
                 findings      => \@open_findings,
+                kit_settings  => $kit_cfg,
             );
             my $agent_user  = $cfg->{isolation}{agent_user};
             my $agent_group = $cfg->{isolation}{agent_group};
@@ -847,6 +853,21 @@ sub _run_item
                 }
             };
 
+            my $pre_cfg_hash;
+            if ($isolated) {
+                my ( $hok, $hash, $herr ) = hash_git_config( $repo, $worktree );
+                if ( !$hok ) {
+                    $sign_proxy->stop() if $sign_proxy;
+                    $opt{set_proxy}->(undef) if $sign_proxy && $opt{set_proxy};
+                    _cleanup_settings($settings_file);
+                    $state->event( 'config_tamper', id => $id, role => 'implementer', error => $herr );
+                    print STDERR "aapp-loop: .git/config changed during agent turn; stopping run\n";
+                    $opt{on_tamper}->() if $opt{on_tamper};
+                    return { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $herr, agents_commits => \@agents_commits };
+                }
+                $pre_cfg_hash = $hash;
+            }
+
             my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
             $opt{set_handle}->($h);
             my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
@@ -859,6 +880,13 @@ sub _run_item
             _cleanup_settings($settings_file);
 
             $last_raw = $state->save_turn_output( $id, $round, 'implementer', $try, $run_res->{stdout} . "\n" . $run_res->{stderr} );
+            if ($isolated) {
+                my ( $vok, $verr ) = _verify_git_config( $repo, $worktree, $pre_cfg_hash, $state, $id, 'implementer' );
+                if ( !$vok ) {
+                    $opt{on_tamper}->() if $opt{on_tamper};
+                    return { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $verr, raw_output => $last_raw, agents_commits => \@agents_commits };
+                }
+            }
             if ( $opt{is_stopped}->() ) {
                 $state->save_item( $id, { round => $round, tries => $total_tries, request_turns => $request_turns, last_reviewed => $last_reviewed, base_commit => $base_commit, agents_base => $agents_base, feedback => $feedback } );
                 return _finish_summary( $repo, \@initial_targets, { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, raw_output => $last_raw, agents_commits => \@agents_commits } , $plan_file );
@@ -942,7 +970,7 @@ sub _run_item
                     $state->save_item( $id, { round => $round, tries => $total_tries, request_turns => $request_turns, last_reviewed => $last_reviewed, base_commit => $base_commit, agents_base => $agents_base, feedback => $feedback } );
                     return _finish_summary( $repo, \@initial_targets, { id => $id, outcome => 'blocked', rounds => $round, tries => $total_tries, reason => 'heading amendment request requires a person', agents_commits => \@agents_commits } , $plan_file );
                 }
-                my ( $rq_ok, $rq_err, $rq_interrupted, $rq_refusals ) = _run_request_turn(
+                my ( $rq_ok, $rq_err, $rq_interrupted, $rq_refusals, $rq_tamper ) = _run_request_turn(
                     repo        => $repo,
                     worktree    => $worktree,
                     id          => $id,
@@ -958,7 +986,11 @@ sub _run_item
                     tries_ref   => \$total_tries,
                     set_handle  => $opt{set_handle},
                     is_stopped  => $opt{is_stopped},
+                    on_tamper   => $opt{on_tamper},
                 );
+                if ($rq_tamper) {
+                    return { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $rq_err, agents_commits => \@agents_commits, has_notes => $issue_has_notes };
+                }
                 if ( $opt{is_stopped}->() || $rq_interrupted ) {
                     $state->save_item( $id, { round => $round, tries => $total_tries, request_turns => $request_turns, last_reviewed => $last_reviewed, base_commit => $base_commit, agents_base => $agents_base, feedback => $feedback } );
                     return _finish_summary( $repo, \@initial_targets, { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $rq_err, agents_commits => \@agents_commits, has_notes => $issue_has_notes }, $plan_file );
@@ -1022,6 +1054,12 @@ sub _run_item
         my @cur_targets = $pstate ? map { $_->{path} } grep { ref $_ eq 'HASH' && defined $_->{path} } @{ $pstate->{targets} // [] } : @initial_targets;
         my ($agents_target_dirty) = $is_issue ? ( [] ) : AAPP::Loop::Item::agents_dirty_files( $repo, \@cur_targets, $plan_file );
 
+        my $ga_agent_user = $cfg->{isolation}{agent_user};
+        my $ga_isolated   = ( defined $ga_agent_user && $ga_agent_user ne '' ) ? 1 : 0;
+        my $ga_test_env   = $ga_isolated
+            ? { %{ _iso_hook_env( $repo, $opt{kit_base} ) }, %{ AAPP::Loop::Signing::isolated_env() } }
+            : undef;
+
         my $ga = AAPP::Loop::Item::check_gate_a(
             worktree            => $worktree,
             is_issue            => $is_issue,
@@ -1032,6 +1070,7 @@ sub _run_item
             plan_state          => $pstate,
             amend_state         => $astate,
             agents_target_dirty => $agents_target_dirty,
+            ( $ga_isolated ? ( agent_user => $ga_agent_user, test_env => $ga_test_env ) : () ),
         );
         if ( defined $agents_commit_err ) {
             unshift @{ $ga->{reasons} }, $agents_commit_err;
@@ -1159,6 +1198,18 @@ sub _run_item
                     $last_hb = $now;
                 }
             };
+            my $pre_cfg_hash;
+            if ($isolated) {
+                my ( $hok, $hash, $herr ) = hash_git_config( $repo, $worktree );
+                if ( !$hok ) {
+                    _cleanup_settings($settings_file);
+                    $state->event( 'config_tamper', id => $id, role => 'reviewer', error => $herr );
+                    print STDERR "aapp-loop: .git/config changed during agent turn; stopping run\n";
+                    $opt{on_tamper}->() if $opt{on_tamper};
+                    return { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $herr, agents_commits => \@agents_commits };
+                }
+                $pre_cfg_hash = $hash;
+            }
             my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $worktree, env => $env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
             $opt{set_handle}->($h);
             my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
@@ -1167,6 +1218,13 @@ sub _run_item
             _cleanup_settings($settings_file);
 
             $last_raw = $state->save_turn_output( $id, $round, 'reviewer', $try, $run_res->{stdout} . "\n" . $run_res->{stderr} );
+            if ($isolated) {
+                my ( $vok, $verr ) = _verify_git_config( $repo, $worktree, $pre_cfg_hash, $state, $id, 'reviewer' );
+                if ( !$vok ) {
+                    $opt{on_tamper}->() if $opt{on_tamper};
+                    return { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, reason => $verr, raw_output => $last_raw, agents_commits => \@agents_commits };
+                }
+            }
             if ( $opt{is_stopped}->() ) {
                 $state->save_item( $id, { round => $round, tries => $total_tries, request_turns => $request_turns, last_reviewed => $last_reviewed, base_commit => $base_commit, agents_base => $agents_base, feedback => $feedback } );
                 return _finish_summary( $repo, \@cur_targets, { id => $id, outcome => 'interrupted', rounds => $round, tries => $total_tries, raw_output => $last_raw, agents_commits => \@agents_commits } , $plan_file );
@@ -1246,19 +1304,11 @@ sub _run_item
         if ( $gb->{ok} ) {
             AAPP::Loop::Item::mark_issue_findings_done( $repo, $id ) if $is_issue;
 
-            require AAPP::Governance;
-            require AAPP::Config;
-            require AAPP::Constants;
-            my $gov         = AAPP::Governance::governance_mode();
-            my $gov_handler = AAPP::Governance::governance_handler();
-            my $integrate   = AAPP::Config::get('aapp.integrate');
-            my ( $ac_rc, $ac_on ) = AAPP::Config::issue_auto_close();
-            my $auto_close  = ( defined $ac_rc && $ac_rc == AAPP::Constants::RETURN_OK() && $ac_on ) ? 'true' : 'false';
-            my $land        = AAPP::Loop::Item::can_land(
-                governance         => $gov,
-                governance_handler => $gov_handler,
-                integrate          => $integrate,
-                issue_auto_close   => $auto_close,
+            my $land = AAPP::Loop::Item::can_land(
+                governance         => $kit_cfg->{governance},
+                governance_handler => $kit_cfg->{governance_handler},
+                integrate          => $kit_cfg->{integrate},
+                issue_auto_close   => $kit_cfg->{issue_auto_close},
                 is_issue           => $is_issue,
                 has_worktree       => ( $worktree ne $repo ? 1 : 0 ),
                 design_notes       => \@design_notes,
@@ -1392,6 +1442,18 @@ sub _run_request_turn
             }
         };
         $opt{tries_ref} && ${ $opt{tries_ref} }++;
+        my $pre_cfg_hash;
+        if ($isolated) {
+            my ( $hok, $hash, $herr ) = hash_git_config( $opt{repo}, $opt{worktree} );
+            if ( !$hok ) {
+                _cleanup_settings($settings_file);
+                $opt{state}->event( 'config_tamper', id => $opt{id}, role => 'request', error => $herr );
+                print STDERR "aapp-loop: .git/config changed during agent turn; stopping run\n";
+                $opt{on_tamper}->() if $opt{on_tamper};
+                return ( 0, $herr, 1, undef, 1 );
+            }
+            $pre_cfg_hash = $hash;
+        }
         my $h = AAPP::Loop::Runner::start( cmd => $cmd, cwd => $opt{worktree}, env => $agent_env, stdin => $prompt, ( $isolated ? ( agent_user => $agent_user ) : () ) );
         $opt{set_handle}->($h);
         my $run_res = AAPP::Loop::Runner::wait( $h, on_line => $on_line, on_tick => $on_tick );
@@ -1400,6 +1462,13 @@ sub _run_request_turn
         _cleanup_settings($settings_file);
 
         my $raw_path = $opt{state}->save_turn_output( $opt{id}, $opt{round}, 'request', $try, ( $run_res->{stdout} // '' ) . "\n" . ( $run_res->{stderr} // '' ) );
+        if ($isolated) {
+            my ( $vok, $verr ) = _verify_git_config( $opt{repo}, $opt{worktree}, $pre_cfg_hash, $opt{state}, $opt{id}, 'request' );
+            if ( !$vok ) {
+                $opt{on_tamper}->() if $opt{on_tamper};
+                return ( 0, $verr, 1, undef, 1 );
+            }
+        }
         return ( 0, 'interrupted during request turn', 1 ) if $opt{is_stopped}->();
 
         my $parsed = $vc->parse_result(%$run_res);
@@ -1787,6 +1856,172 @@ sub _release_lock
     if ($locked) {
         eval { AAPP::Paths::lock_release('loop'); 1 };
     }
+}
+
+# Usage     : my $kit_cfg = AAPP::Loop::_load_kit_settings()
+# Purpose   : Snapshots all kit settings used by the loop and implementer prompt
+#             once at startup via AAPP::Config and AAPP::Governance.
+# Returns   : Hashref of snapshotted kit settings.
+sub _load_kit_settings
+{
+    require AAPP::Config;
+    require AAPP::Governance;
+    require AAPP::Constants;
+
+    my ( $ac_rc, $ac_on ) = AAPP::Config::issue_auto_close();
+    my $auto_close = ( defined $ac_rc && $ac_rc == AAPP::Constants::RETURN_OK() && $ac_on ) ? 'true' : 'false';
+
+    return {
+        test_cmd               => scalar( AAPP::Config::get('aapp.testCommand') ),
+        plan_worktrees         => lc( scalar( AAPP::Config::get('aapp.planWorktrees') ) // 'off' ),
+        governance             => scalar( AAPP::Governance::governance_mode() ),
+        governance_handler     => scalar( AAPP::Governance::governance_handler() ),
+        integrate              => scalar( AAPP::Config::get('aapp.integrate') ),
+        issue_auto_close       => $auto_close,
+        commit_mode            => scalar( AAPP::Config::get('aapp.commitMode') ),
+        changelog_mode         => scalar( AAPP::Config::get('aapp.changelogMode') ),
+        ai_attribution         => scalar( AAPP::Config::get('aapp.aiAttribution') ),
+        subject_max_len        => scalar( AAPP::Config::get('aapp.subjectMaxLen') ),
+        changelog_max_len      => scalar( AAPP::Config::get('aapp.changelogMaxLen') ),
+        fix_max_files          => scalar( AAPP::Config::get('aapp.fixMaxFiles') ),
+        fix_max_lines          => scalar( AAPP::Config::get('aapp.fixMaxLines') ),
+        max_emergency_hotfixes => scalar( AAPP::Config::get('aapp.maxEmergencyHotfixes') ),
+        dev_branch             => scalar( AAPP::Config::get('aapp.devBranch') ),
+        require_gpg_signing    => scalar( AAPP::Config::get('aapp.requireGpgSigning') ),
+    };
+}
+
+# Usage     : my ($ok, $digest, $err) = AAPP::Loop::hash_git_config($repo, $worktree)
+# Purpose   : Computes a SHA-256 digest of raw .git/config bytes (plus [include]/[includeIf]
+#             and config.worktree when enabled) directly in Perl without invoking git.
+# Returns   : (1, $hex_digest, undef) on success, or (0, undef, $error) on failure/symlink.
+sub hash_git_config
+{
+    my ( $repo, $worktree ) = @_;
+    return ( 0, undef, 'repo path required for git config hash' ) if !defined $repo || $repo eq '';
+
+    my ( $gok, $git_dir, $gerr ) = _resolve_git_dir_raw($repo);
+    return ( 0, undef, $gerr ) if !$gok;
+
+    my $common_dir = $git_dir;
+    my $commondir_file = File::Spec->catfile( $git_dir, 'commondir' );
+    if ( lstat($commondir_file) ) {
+        return ( 0, undef, "refusing symlink '$commondir_file'" ) if -l _;
+        if ( -f _ ) {
+            open( my $cfh, '<:raw', $commondir_file ) or return ( 0, undef, "cannot read '$commondir_file': $!" );
+            chomp( my $rel = <$cfh> // '' );
+            close($cfh);
+            $rel =~ s/\r\z//;
+            $common_dir = File::Spec->rel2abs( $rel, $git_dir ) if $rel ne '';
+        }
+    }
+
+    my $main_cfg = File::Spec->catfile( $common_dir, 'config' );
+    my ( %seen, @parts, $has_wt_config );
+    my ( $hok, $herr ) = _hash_git_config_file( $main_cfg, \%seen, \@parts, \$has_wt_config );
+    return ( 0, undef, $herr ) if !$hok;
+
+    if ( $has_wt_config && defined $worktree && $worktree ne '' ) {
+        my ( $wok, $wt_git_dir, $werr ) = _resolve_git_dir_raw($worktree);
+        return ( 0, undef, $werr ) if !$wok;
+        my $wt_cfg = File::Spec->catfile( $wt_git_dir, 'config.worktree' );
+        if ( lstat($wt_cfg) ) {
+            my ( $wt_ok, $wt_err ) = _hash_git_config_file( $wt_cfg, \%seen, \@parts, \$has_wt_config );
+            return ( 0, undef, $wt_err ) if !$wt_ok;
+        }
+        else {
+            push @parts, "$wt_cfg\0MISSING\n";
+        }
+    }
+
+    my $combined = Digest::SHA::sha256_hex( join( '', sort @parts ) );
+    return ( 1, $combined, undef );
+}
+
+sub _resolve_git_dir_raw
+{
+    my ($dir) = @_;
+    my $dotgit = File::Spec->catfile( $dir, '.git' );
+    return ( 0, undef, "missing '.git' under '$dir'" ) unless lstat($dotgit);
+    return ( 0, undef, "refusing symlink '$dotgit'" ) if -l _;
+    return ( 1, $dotgit, undef ) if -d _;
+    if ( -f _ ) {
+        open( my $fh, '<:raw', $dotgit ) or return ( 0, undef, "cannot read '$dotgit': $!" );
+        my $line = <$fh> // '';
+        close($fh);
+        if ( $line =~ /\Agitdir:\s*(.+?)\s*\z/ ) {
+            my $target = File::Spec->rel2abs( $1, $dir );
+            return ( 0, undef, "refusing symlink gitdir '$target'" ) if lstat($target) && -l _;
+            return ( 1, $target, undef ) if -d $target;
+            return ( 0, undef, "gitdir '$target' is not a directory" );
+        }
+        return ( 0, undef, "unrecognized .git file format at '$dotgit'" );
+    }
+    return ( 0, undef, "unsupported '.git' entry at '$dotgit'" );
+}
+
+sub _hash_git_config_file
+{
+    my ( $path, $seen, $parts, $wt_cfg_ref ) = @_;
+    return ( 0, "missing git config '$path'" ) unless lstat($path);
+    return ( 0, "refusing symlink git config '$path'" ) if -l _;
+    return ( 0, "git config '$path' is not a regular file" ) unless -f _;
+
+    my $canon = Cwd::realpath($path) // File::Spec->canonpath($path);
+    return ( 1, undef ) if $seen->{$canon}++;
+
+    open( my $fh, '<:raw', $path ) or return ( 0, "cannot read git config '$path': $!" );
+    my $raw = do { local $/; <$fh> } // '';
+    close($fh);
+
+    my $hex = Digest::SHA::sha256_hex($raw);
+    push @$parts, "$canon\0$hex\n";
+
+    my $section = '';
+    my $dir     = File::Basename::dirname($canon);
+    for my $line ( split /\r?\n/, $raw ) {
+        next if $line =~ /\A\s*(?:[#;]|\z)/;
+        if ( $line =~ /\A\s*\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/ ) {
+            $section = lc($1);
+            next;
+        }
+        if ( $section eq 'extensions' && $line =~ /\A\s*worktreeconfig\s*=\s*(true|yes|1|on)\b/i ) {
+            $$wt_cfg_ref = 1 if ref $wt_cfg_ref;
+        }
+        elsif ( ( $section eq 'include' || $section eq 'includeif' ) && $line =~ /\A\s*path\s*=\s*(.+?)\s*\z/i ) {
+            my $inc = $1;
+            $inc =~ s/\s*[#;].*\z// unless $inc =~ /\A"/;
+            $inc =~ s/\A"(.*)"\z/$1/;
+            $inc =~ s/\A~\//$ENV{HOME}\// if defined $ENV{HOME} && $ENV{HOME} ne '';
+            my $inc_abs = File::Spec->rel2abs( $inc, $dir );
+            if ( lstat($inc_abs) ) {
+                my ( $iok, $ierr ) = _hash_git_config_file( $inc_abs, $seen, $parts, $wt_cfg_ref );
+                return ( 0, $ierr ) if !$iok;
+            }
+            else {
+                push @$parts, "$inc_abs\0MISSING\n";
+            }
+        }
+    }
+
+    return ( 1, undef );
+}
+
+sub _verify_git_config
+{
+    my ( $repo, $worktree, $expected, $state, $id, $role ) = @_;
+    my ( $ok, $cur, $err ) = hash_git_config( $repo, $worktree );
+    if ( !$ok || !defined $expected || $cur ne $expected ) {
+        $state->event(
+            'config_tamper',
+            id   => $id,
+            role => $role,
+            ( $ok ? ( expected => $expected, actual => $cur ) : ( error => $err ) ),
+        );
+        print STDERR "aapp-loop: .git/config changed during agent turn; stopping run\n";
+        return ( 0, '.git/config changed during agent turn; stopping run' );
+    }
+    return ( 1, undef );
 }
 
 1;

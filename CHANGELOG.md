@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial project architecture and foundation.
 
 ### Changed
+- Verify .git/config SHA-256 across agent turns, run Gate A tests as agent_user, snapshot kit settings at run start, and surface active settings in the implementer prompt (`P-6`)
 - Move runtime logs outside the repo and support 3-tier loop.conf lookup (`P-3`)
 
 ### Fixed

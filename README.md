@@ -194,7 +194,10 @@ To keep signing keys, `passphrase_cmd`, and `state/<item-id>.json` out of the ag
    - `agent_group` (optional shared group for socket and settings dirs).
    - `max_signs_per_turn` (optional override; defaults to `max(20, open_tasks * 3 + 4)` for plans, `20` for issues; max payload `64 KiB`).
 5. **Signing proxy:** only implementer turns receive `AAPP_LOOP_SIGN_SOCK` and `libexec/sign-client` (`user.signingkey = aapp-loop-sign-proxy`, `safe.directory = *`). Reviewer and request turns run with no signing socket; `aapp-loop` itself signs `.plans` commits (`review flag`, `amend approve|refuse`).
-6. **Readability requirement:** `aapp-kit/lib` and the vendor binaries (`agy`, `claude`) must be readable/executable by `agent_user`.
+6. **Gate A test isolation:** when `[isolation].agent_user` is configured, `aapp.testCommand` runs as `<agent_user>` with `isolated_env()` (no signing socket or signing secrets), so agent-authored tests never execute with `<loop_user>`'s privileges.
+7. **`.git/config` SHA-256 verification & residual limits:** before every `<agent_user>` turn (implementer, reviewer, request), `aapp-loop` hashes raw `.git/config` bytes directly in Perl (`Digest::SHA`, refusing symlinks, covering `[include]`/`[includeIf]` and `config.worktree` when enabled) and re-verifies immediately after the turn exits. On mismatch it logs `config_tamper` to `events.jsonl` and stops immediately (exit `1`) before running `git` or `aapp` as `<loop_user>`. Residual limits: keep `.githooks/` owned by `<loop_user>` or `root` (`0755`/`0644`, never writable by `<agent_user>`), and note that a detached background process left by `<agent_user>` could theoretically race the check (TOCTOU).
+8. **Run-start kit settings snapshot:** `aapp-loop` reads all kit settings (`aapp.testCommand`, `planWorktrees`, `governance`, `integrate`, `issueAutoClose`, commit/changelog/fix limits) once at startup and holds that snapshot for the entire run, surfacing active read-only settings in the implementer prompt.
+9. **Readability requirement:** `aapp-kit/lib` and the vendor binaries (`agy`, `claude`) must be readable/executable by `agent_user`.
 
 ## Logs & Tracing
 

@@ -28,4 +28,5 @@ Before any other step, read `.agents/AGENTS.md` and `.agents/PROJECT.MD` in full
   `AGENTS READY: <n.m>[, <n.m>]`
   (or `AGENTS READY: F1` when fixing a review finding about such a file).
 - **Issues.** Run `aapp commit changelog "<text>" "<msg>"` at the end.
+- **Active settings.** The `Active Repository Settings (read-only)` block below lists active repository constraints (test command, commit/changelog modes, attribution, limits) for your reference; `aapp` enforces them directly from system `main.conf` / repository config.
 - **Never run** `aapp freeze`, `aapp done`, or `aapp issue close`.

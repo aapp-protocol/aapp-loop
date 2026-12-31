@@ -355,9 +355,17 @@ sub check_gate_a
     my $plan_state = $opt{plan_state};
     my $amend      = $opt{amend_state};
     my $agents_dirty = $opt{agents_target_dirty} // [];
+    my $agent_user = $opt{agent_user};
+    my $test_env   = $opt{test_env};
     my $run_tests  = $opt{run_tests} // sub {
         my ($cmd) = @_;
-        return AAPP::Loop::Runner::run( cmd => [ 'sh', '-c', $cmd ], cwd => $worktree );
+        return AAPP::Loop::Runner::run(
+            cmd => [ 'sh', '-c', $cmd ],
+            cwd => $worktree,
+            ( defined $agent_user && $agent_user ne ''
+                ? ( agent_user => $agent_user, ( ref $test_env eq 'HASH' ? ( env => $test_env ) : () ) )
+                : () ),
+        );
     };
 
     my @reasons;
@@ -481,6 +489,41 @@ sub implementer_prompt
     if ( ref $opt{allow} eq 'ARRAY' && @{ $opt{allow} } ) {
         push @parts, "\n### Allowed Commands (exact prefixes)";
         push @parts, map { "- `$_`" } @{ $opt{allow} };
+    }
+    if ( ref $opt{kit_settings} eq 'HASH' ) {
+        my $ks = $opt{kit_settings};
+        my @slines;
+        my @common = (
+            [ 'testCommand',       'test_cmd' ],
+            [ 'commitMode',        'commit_mode' ],
+            [ 'changelogMode',     'changelog_mode' ],
+            [ 'aiAttribution',     'ai_attribution' ],
+            [ 'subjectMaxLen',     'subject_max_len' ],
+            [ 'changelogMaxLen',   'changelog_max_len' ],
+            [ 'devBranch',         'dev_branch' ],
+            [ 'requireGpgSigning', 'require_gpg_signing' ],
+        );
+        for my $pair (@common) {
+            my ( $label, $key ) = @$pair;
+            push @slines, "- `$label`: `$ks->{$key}`"
+                if defined $ks->{$key} && $ks->{$key} ne '';
+        }
+        if ( $opt{is_issue} ) {
+            push @slines, "- `fixMaxFiles`: `$ks->{fix_max_files}`"
+                if defined $ks->{fix_max_files} && $ks->{fix_max_files} ne '';
+            if ( defined $ks->{fix_max_lines} && $ks->{fix_max_lines} ne '' ) {
+                my $note = $ks->{fix_max_lines} eq '0' ? ' (0 = disabled)' : '';
+                push @slines, "- `fixMaxLines`: `$ks->{fix_max_lines}`$note";
+            }
+        }
+        else {
+            push @slines, "- `maxEmergencyHotfixes`: `$ks->{max_emergency_hotfixes}`"
+                if defined $ks->{max_emergency_hotfixes} && $ks->{max_emergency_hotfixes} ne '';
+        }
+        if (@slines) {
+            push @parts, "\n### Active Repository Settings (read-only)";
+            push @parts, @slines;
+        }
     }
     push @parts, "\n### Feedback from previous step\n$opt{feedback}" if defined $opt{feedback} && $opt{feedback} ne '';
     if ( $opt{is_issue} ) {
