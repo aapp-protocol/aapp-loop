@@ -38,4 +38,3 @@
 | # | Sev | Type | Date | Location | Symptom / Problem | Target Plan / Fix | Status | Branch |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | #4 | `High` | `CORE` | 2026-12-31 | `libexec/sign-client`, `lib/AAPP/Loop/SignProxy.pm` | On FreeBSD (8 KiB Unix socket sendspace), sign-client dies from SIGPIPE when SignProxy rejects an oversized (>64 KiB) frame and closes early; ignore SIGPIPE and read the proxy error response on EPIPE (or check payload size). |  | 🟡 `Incubated` |  |
-| #5 | `High` | `CORE` | 2026-12-31 | `lib/AAPP/Loop/Runner.pm`, `t/loop_runner.t` | Runner::wait() and stop() compute exit_code as $status >> 8 even when a child is killed by a signal ($status & 127), returning 0 on SIGPIPE/SIGKILL/SIGTERM; return 128 + sig on signal death and test it. |  | 🟡 `Incubated` |  |
