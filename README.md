@@ -157,6 +157,19 @@ model_high  = opus
 effort_high = medium
 ```
 
+Example per-repo `/etc/aapp/loop/<repo-id>/loop.conf` (run `aapp-loop models` in the repo to print its exact `<repo-id>` and `sudo install` path; only overridden keys are needed):
+
+```ini
+[limits]
+max_items = 2
+
+[commands]
+# Appends to central [commands].allow without repeating the baseline commands
+# (use `allow =` instead to replace the central allow list).
+allow_extra = make test
+allow_extra = perl -c
+```
+
 ## How Amendment Requests Work
 
 When an implementer needs a file outside the plan's `Target Files`:
