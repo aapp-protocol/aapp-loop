@@ -6,7 +6,7 @@
 * **Changelog:** Fixed: A run stopped early by low quota or a pause exits 75 instead of 0, and run_end records the reason
 * **Commit Mode:** microcommits
 * **Changelog Mode:** plan
-* **Status:** ⚡ In Development
+* **Status:** 🏁 Implemented
 * **Base:** `e9c41c5` (develop)
 * **Worktree:** .workspace/P8 (plan/P8-early-stop-exit-code)
 * **Commits:** `a3dc117`
@@ -80,25 +80,25 @@ Not every `not started` item is a problem. The symptom of `#6` also names the it
 ## 🔨 3. Implementation Steps & Execution Checklist
 
 ### Phase 1: Failing Tests First
-- [ ] Task 1.1: In `t/loop.t`, add a subtest for `_run_exit_code` covering each result and the precedence between them.
-- [ ] Task 1.2: In `t/loop.t`, add a subtest that runs `main()` in a throwaway repository with pre-flight, queue, quota, pause and `_run_item` stubbed, and checks the return value against the exit code in `run_end`. Cases: quota stop before the first item; quota stop after a finished item; pause during the run; item limit reached (`0`); a failed item followed by a quota stop (`1`, with `reason`).
-- [ ] Task 1.3: In the same subtest, check that every item held back by quota, the first included, has an `item_skip` event with a reason.
-- [ ] Task 1.4: In `t/loop.t`, check that `main()` in an already paused repository returns `75` with its message on `stderr`, and that another startup refusal still returns `1`.
-- [ ] Task 1.5: Run the new tests and confirm that they fail for the expected reason.
+- [x] Task 1.1: In `t/loop.t`, add a subtest for `_run_exit_code` covering each result and the precedence between them.
+- [x] Task 1.2: In `t/loop.t`, add a subtest that runs `main()` in a throwaway repository with pre-flight, queue, quota, pause and `_run_item` stubbed, and checks the return value against the exit code in `run_end`. Cases: quota stop before the first item; quota stop after a finished item; pause during the run; item limit reached (`0`); a failed item followed by a quota stop (`1`, with `reason`).
+- [x] Task 1.3: In the same subtest, check that every item held back by quota, the first included, has an `item_skip` event with a reason.
+- [x] Task 1.4: In `t/loop.t`, check that `main()` in an already paused repository returns `75` with its message on `stderr`, and that another startup refusal still returns `1`.
+- [x] Task 1.5: Run the new tests and confirm that they fail for the expected reason.
 
 ### Phase 2: Implementation
-- [ ] Task 2.1: Add the constant and `_run_exit_code` to `lib/AAPP/Loop.pm`, and use the helper for `run_end` and the return value.
-- [ ] Task 2.2: Set the early-stop reason in the quota and pause branches, and add it to `run_end`.
-- [ ] Task 2.3: Return `75` from the pause check at startup.
-- [ ] Task 2.4: Record `item_skip` for the first item held back by quota.
-- [ ] Task 2.5: Update the `Returns` header of `main()`.
+- [x] Task 2.1: Add the constant and `_run_exit_code` to `lib/AAPP/Loop.pm`, and use the helper for `run_end` and the return value.
+- [x] Task 2.2: Set the early-stop reason in the quota and pause branches, and add it to `run_end`.
+- [x] Task 2.3: Return `75` from the pause check at startup.
+- [x] Task 2.4: Record `item_skip` for the first item held back by quota.
+- [x] Task 2.5: Update the `Returns` header of `main()`.
 
 ### Phase 3: Documentation & Verification
-- [ ] Task 3.1: Update `README.md`, `docs/guides/manual.md` and `docs/reference/logging.md`.
-- [ ] Task 3.2: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
-- [ ] Task 3.3: Run `prove -lr t/` and confirm that all tests pass.
-- [ ] Task 3.4: Check the relative links and anchors in the changed documents.
-- [ ] Task 3.5: Log every finding outside the Target Files with `aapp issue log`.
+- [x] Task 3.1: Update `README.md`, `docs/guides/manual.md` and `docs/reference/logging.md`.
+- [x] Task 3.2: Update `ARCHITECTURE.md` and `.agents/CODEMAP.md`.
+- [x] Task 3.3: Run `prove -lr t/` and confirm that all tests pass.
+- [x] Task 3.4: Check the relative links and anchors in the changed documents.
+- [x] Task 3.5: Log every finding outside the Target Files with `aapp issue log`.
 
 ---
 
@@ -131,3 +131,4 @@ Not every `not started` item is a problem. The symptom of `#6` also names the it
 * **2026-12-31:** Plan frozen and activated into ⚡ In Development via freeze-start.
 * **2026-12-31:** Drafted from `#6`. Decided with the developer: `75` for quota and pause during a run, `0` for the item limit.
 * **2026-12-31:** Answered Question 1: a repository already paused at startup also exits `75`. Updated §2, the tasks and the Target Files text.
+* **2026-12-31:** Implemented all tasks. The new tests failed on the old code and pass now; `prove -lr t/` passed (9 files, 78 tests) and all relative links verified. No findings outside the Target Files.
